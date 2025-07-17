@@ -2,6 +2,25 @@
 
 This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
 
+## Getting Started
+
+### Step 1: Clone the Repository
+
+First, clone this repository to your local machine:
+
+```bash
+# Clone the repository
+git clone https://github.com/yourusername/your-repo-name.git
+
+# Navigate to the project directory
+cd your-repo-name
+```
+
+Alternatively, you can download the repository as a ZIP file:
+1. Click the green "Code" button on the GitHub repository page
+2. Select "Download ZIP"
+3. Extract the ZIP file to your desired location
+
 ## Prerequisites
 
 This project requires Node.js version 22 or higher.
@@ -16,10 +35,21 @@ If you don't have Node.js installed or need to upgrade to version 22:
 3. Run the installer and follow the installation prompts
 4. Verify installation by running `node --version` in your terminal
 
+#### Option 2: Using Node Version Manager (NVM)
+```bash
+# Install NVM (if not already installed)
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.0/install.sh | bash
 
-## Getting Started
+# Install and use Node.js v22
+nvm install 22
+nvm use 22
+```
 
-First, install the project dependencies:
+## Installation
+
+### Step 2: Install Dependencies
+
+Install the project dependencies:
 
 ```bash
 npm install
@@ -42,13 +72,9 @@ npm cache clean --force
 npm install --legacy-peer-deps
 ```
 
-Then, run the development server:
-
-```bash
-npm run dev
-```
-
 ## Environment Variables
+
+### Step 3: Set up Environment Variables
 
 Create a `.env` file in the root directory with the following variables:
 
@@ -67,5 +93,15 @@ JWT_SECRET=your_jwt_secret_here
 4. Copy the generated API key and paste it in your `.env` file
 
 **Note**: Keep your API keys secure and never commit them to version control. The `.env` file should be added to your `.gitignore` file.
+
+## Running the Application
+
+### Step 4: Start the Development Server
+
+Run the development server:
+
+```bash
+npm run dev
+```
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
