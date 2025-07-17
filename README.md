@@ -10,10 +10,10 @@ First, clone this repository to your local machine:
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/your-repo-name.git
+git clone https://github.com/jitendersachdevagit/ResumeRewriting-FrontEnd.git
 
 # Navigate to the project directory
-cd your-repo-name
+cd ResumeRewriting-FrontEnd
 ```
 
 Alternatively, you can download the repository as a ZIP file:
@@ -34,16 +34,6 @@ If you don't have Node.js installed or need to upgrade to version 22:
 2. Download the LTS version (which should be v22 or higher)
 3. Run the installer and follow the installation prompts
 4. Verify installation by running `node --version` in your terminal
-
-#### Option 2: Using Node Version Manager (NVM)
-```bash
-# Install NVM (if not already installed)
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.0/install.sh | bash
-
-# Install and use Node.js v22
-nvm install 22
-nvm use 22
-```
 
 ## Installation
 
