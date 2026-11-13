@@ -9,6 +9,8 @@ import { analyzeCustomTemplate } from "./analyzeCustomTemplate";
 import { readCustomTemplateDocumentStructure } from "./readCustomTemplateDocumentStructure";
 import { mapCustomTemplateSections } from "./mapCustomTemplateSections";
 import { renderDynamicCustomTemplate } from "./renderDynamicCustomTemplate";
+import { prepareCustomTemplateForTransformation } from "./prepareCustomTemplateForTransformation";
+import { getCustomTemplateFileType } from "@/lib/customTemplateFileTypes";
 import { generateDocx as generateTemplate1 } from "@/templates/template1";
 import { generateDocx as generateTemplate2 } from "@/templates/template2";
 
@@ -92,55 +94,59 @@ export const POST = async (req) => {
     const modelOption = formData.get("modelOption");
     console.log("Selected AI model:", modelOption);
     let customTemplate;
+    let customTemplateFileType;
     let customTemplateAnalysis;
     let customTemplateMapping;
 
     if (templateOption === "custom") {
-      customTemplate = formData.get("customTemplate");
-      if (!customTemplate) {
+      const uploadedCustomTemplate = formData.get("customTemplate");
+      if (!uploadedCustomTemplate) {
         throw new Error("Custom template file is required");
       }
-      if (!(customTemplate instanceof Blob)) {
-        throw new Error("Custom template must be a valid PDF or DOCX file");
+      if (!(uploadedCustomTemplate instanceof Blob)) {
+        throw new Error("Custom template must be a valid DOCX or PDF file");
       }
-      if (
-        ![
-          "application/pdf",
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        ].includes(customTemplate.type)
-      ) {
-        throw new Error("Custom template must be a PDF or DOCX file");
-      }
-      validateFile(customTemplate);
-      if (
-        customTemplate.type ===
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-      ) {
-        const templateStructure = await extractCustomTemplateStructure(
-          customTemplate
-        );
-        customTemplateAnalysis = await analyzeCustomTemplate(
-          templateStructure.html,
-          modelOption
-        );
-        console.log("Custom DOCX template analysis:", customTemplateAnalysis);
-        const documentStructure =
-          await readCustomTemplateDocumentStructure(customTemplate);
-        customTemplateMapping = mapCustomTemplateSections(
-          customTemplateAnalysis,
-          documentStructure
-        );
-        console.log("Custom DOCX document structure:", {
-          elementCount: documentStructure.elements.length,
-          paragraphCount: documentStructure.paragraphCount,
-          tableCount: documentStructure.tableCount,
-          sectionCount: documentStructure.sections.length,
-        });
-        console.log(
-          "Custom DOCX dynamic template mapping:",
-          JSON.stringify(customTemplateMapping, null, 2)
+      customTemplateFileType = getCustomTemplateFileType(
+        uploadedCustomTemplate.name,
+        uploadedCustomTemplate.type
+      );
+      if (!customTemplateFileType) {
+        throw new Error(
+          "Custom template must have a matching DOCX or PDF extension and MIME type"
         );
       }
+      validateFile(uploadedCustomTemplate);
+      customTemplate = await prepareCustomTemplateForTransformation(
+        uploadedCustomTemplate,
+        customTemplateFileType
+      );
+      const templateStructure = await extractCustomTemplateStructure(
+        customTemplate
+      );
+      customTemplateAnalysis = await analyzeCustomTemplate(
+        templateStructure.html,
+        modelOption
+      );
+      console.log("Custom template analysis:", {
+        sourceFileType: customTemplateFileType,
+        sectionCount: customTemplateAnalysis.sections?.length || 0,
+      });
+      const documentStructure =
+        await readCustomTemplateDocumentStructure(customTemplate);
+      customTemplateMapping = mapCustomTemplateSections(
+        customTemplateAnalysis,
+        documentStructure
+      );
+      console.log("Custom DOCX document structure:", {
+        elementCount: documentStructure.elements.length,
+        paragraphCount: documentStructure.paragraphCount,
+        tableCount: documentStructure.tableCount,
+        sectionCount: documentStructure.sections.length,
+      });
+      console.log(
+        "Custom DOCX dynamic template mapping:",
+        JSON.stringify(customTemplateMapping, null, 2)
+      );
     }
 
     let extractedText;
@@ -198,7 +204,7 @@ export const POST = async (req) => {
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           ) {
             throw new Error(
-              "Custom template generation currently supports DOCX files only"
+              "Custom template conversion did not produce a DOCX document"
             );
           }
           if (!customTemplateAnalysis || !customTemplateMapping) {

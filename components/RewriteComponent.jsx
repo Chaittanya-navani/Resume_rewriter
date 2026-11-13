@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -9,10 +9,19 @@ import { useDropzone } from "react-dropzone";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { motion } from "framer-motion";
-import { FileText, Upload, CheckCircle, AlertCircle } from "lucide-react";
-
-const DOCX_MIME_TYPE =
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+import {
+  FileText,
+  Upload,
+  CheckCircle,
+  AlertCircle,
+  Eye,
+  X,
+} from "lucide-react";
+import {
+  CUSTOM_TEMPLATE_FILE_TYPES,
+  getCustomTemplateFileType,
+  getCustomTemplateFileTypeFromExtension,
+} from "@/lib/customTemplateFileTypes";
 
 export default function RewriteComponent() {
   const [file, setFile] = useState(null);
@@ -23,12 +32,25 @@ export default function RewriteComponent() {
   const [newTemplateName, setNewTemplateName] = useState("");
   const [newTemplateFile, setNewTemplateFile] = useState(null);
   const [uploadingTemplate, setUploadingTemplate] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState("");
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [templateOption, setTemplateOption] = useState("1");
   const [modelOption, setModelOption] = useState("gemini");
   const [inputTab, setInputTab] = useState("file");
   const [resumeText, setResumeText] = useState("");
+  const previewContainerRef = useRef(null);
+  const selectedCustomTemplate = customTemplates.find(
+    ({ id }) => id === selectedCustomTemplateId
+  );
+  const selectedCustomTemplateFileType =
+    selectedCustomTemplate?.fileType ||
+    getCustomTemplateFileTypeFromExtension(
+      selectedCustomTemplate?.originalFileName
+    );
 
   const onDrop = (acceptedFiles) => {
     if (acceptedFiles.length) {
@@ -90,6 +112,96 @@ export default function RewriteComponent() {
     }
   }, [templateOption, loadCustomTemplates]);
 
+  useEffect(() => {
+    if (!previewOpen || !selectedCustomTemplateId) return undefined;
+
+    const container = previewContainerRef.current;
+    if (!container) return undefined;
+
+    let cancelled = false;
+    let objectUrl = null;
+    container.replaceChildren();
+    setPreviewLoading(true);
+    setPreviewError("");
+    setPdfPreviewUrl("");
+
+    const renderPreview = async () => {
+      try {
+        const token = localStorage.getItem("token");
+        const response = await fetch(
+          `/api/custom-templates/${encodeURIComponent(
+            selectedCustomTemplateId
+          )}`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          }
+        );
+        if (!response.ok) {
+          const result = await response.json().catch(() => null);
+          throw new Error(
+            result?.error || "Unable to load the selected template preview"
+          );
+        }
+
+        const templateBlob = await response.blob();
+        if (!templateBlob.size) {
+          throw new Error("The selected template file is empty");
+        }
+
+        const fileType = selectedCustomTemplateFileType;
+        const fileTypeInfo = CUSTOM_TEMPLATE_FILE_TYPES[fileType];
+        if (!fileTypeInfo || templateBlob.type !== fileTypeInfo.mimeType) {
+          throw new Error("The selected template file type is invalid");
+        }
+        if (cancelled) return;
+
+        if (fileType === "pdf") {
+          objectUrl = URL.createObjectURL(templateBlob);
+          setPdfPreviewUrl(objectUrl);
+          return;
+        }
+
+        const { renderAsync } = await import("docx-preview");
+        if (cancelled) return;
+        await renderAsync(templateBlob, container, undefined, {
+          breakPages: true,
+        });
+      } catch (previewLoadError) {
+        if (!cancelled) {
+          setPreviewError(
+            previewLoadError.message ||
+              "Unable to display the selected template preview"
+          );
+        }
+      } finally {
+        if (!cancelled) setPreviewLoading(false);
+      }
+    };
+
+    renderPreview();
+    return () => {
+      cancelled = true;
+      container.replaceChildren();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [
+    previewOpen,
+    selectedCustomTemplateId,
+    selectedCustomTemplateFileType,
+  ]);
+
+  useEffect(() => {
+    if (!previewOpen) return undefined;
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setPreviewOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [previewOpen]);
+
   const handleTemplateFileChange = (event) => {
     const selectedFile = event.target.files?.[0] || null;
     event.target.value = "";
@@ -97,12 +209,9 @@ export default function RewriteComponent() {
       setNewTemplateFile(null);
       return;
     }
-    if (
-      selectedFile.type !== DOCX_MIME_TYPE ||
-      !selectedFile.name.toLowerCase().endsWith(".docx")
-    ) {
+    if (!getCustomTemplateFileType(selectedFile.name, selectedFile.type)) {
       setNewTemplateFile(null);
-      setError("Please select a valid DOCX template file.");
+      setError("Please select a valid DOCX or PDF template file.");
       return;
     }
     if (selectedFile.size > 5 * 1024 * 1024) {
@@ -121,7 +230,7 @@ export default function RewriteComponent() {
       return;
     }
     if (!newTemplateFile) {
-      setError("Please select a DOCX template file.");
+      setError("Please select a DOCX or PDF template file.");
       return;
     }
 
@@ -475,7 +584,7 @@ export default function RewriteComponent() {
                   >
                     <div className="font-medium">Custom Template</div>
                     <div className="text-xs text-gray-500">
-                      Save and reuse your own DOCX templates
+                      Save and reuse your own DOCX or PDF templates
                     </div>
                   </Label>
                 </div>
@@ -513,8 +622,8 @@ export default function RewriteComponent() {
                   </select>
                   {!loadingTemplates && !customTemplates.length && (
                     <p className="text-sm text-gray-500">
-                      No saved templates yet. Upload a DOCX template to get
-                      started.
+                      No saved templates yet. Upload a DOCX or PDF template to
+                      get started.
                     </p>
                   )}
                   {loadingTemplates && (
@@ -523,6 +632,22 @@ export default function RewriteComponent() {
                     </p>
                   )}
                 </div>
+
+                {selectedCustomTemplate && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setPdfPreviewUrl("");
+                      setPreviewOpen(true);
+                    }}
+                    disabled={loadingTemplates}
+                    className="w-full"
+                  >
+                    <Eye size={16} className="mr-2" />
+                    Preview Template
+                  </Button>
+                )}
 
                 <Button
                   type="button"
@@ -555,11 +680,13 @@ export default function RewriteComponent() {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="new-template-file">DOCX file</Label>
+                      <Label htmlFor="new-template-file">
+                        DOCX or PDF file
+                      </Label>
                       <input
                         id="new-template-file"
                         type="file"
-                        accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        accept=".docx,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf"
                         onChange={handleTemplateFileChange}
                         className="w-full text-sm text-gray-700"
                       />
@@ -606,6 +733,79 @@ export default function RewriteComponent() {
           </div>
         </form>
       </motion.div>
+
+      {previewOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setPreviewOpen(false)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="template-preview-title"
+            className="flex max-h-[92vh] w-full max-w-7xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="flex items-center justify-between gap-4 border-b border-gray-200 px-5 py-4">
+              <div className="min-w-0">
+                <h2
+                  id="template-preview-title"
+                  className="truncate text-lg font-semibold text-gray-900"
+                >
+                  {selectedCustomTemplate?.name || "Template Preview"}
+                </h2>
+                <p className="text-sm text-gray-500">
+                  Original{" "}
+                  {selectedCustomTemplateFileType === "pdf" ? "PDF" : "DOCX"}{" "}
+                  template
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setPreviewOpen(false)}
+                aria-label="Close template preview"
+              >
+                <X size={18} />
+                <span className="ml-2">Close</span>
+              </Button>
+            </header>
+            <div className="min-h-0 flex-1 overflow-auto bg-gray-100 p-4">
+              {previewLoading && (
+                <p className="py-8 text-center text-sm text-gray-600">
+                  Loading template preview...
+                </p>
+              )}
+              {previewError && (
+                <div
+                  role="alert"
+                  className="mx-auto max-w-xl rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+                >
+                  {previewError}
+                </div>
+              )}
+              {pdfPreviewUrl && !previewLoading && !previewError && (
+                <iframe
+                  key={pdfPreviewUrl}
+                  src={pdfPreviewUrl}
+                  title={`${selectedCustomTemplate?.name || "Template"} PDF preview`}
+                  className="h-[75vh] w-full border-0 bg-white"
+                />
+              )}
+              <div
+                ref={previewContainerRef}
+                className={
+                  previewLoading ||
+                  previewError ||
+                  (pdfPreviewUrl && !previewLoading)
+                    ? "hidden"
+                    : ""
+                }
+              />
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

@@ -39,6 +39,7 @@
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
     "docx": "^8.5.0",
+    "docx-preview": "^0.4.1",
     "docxtemplater": "^3.71.1",
     "file-saver": "^2.0.5",
     "framer-motion": "^12.8.2",

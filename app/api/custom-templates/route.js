@@ -5,12 +5,15 @@ import {
   listCustomTemplates,
   saveCustomTemplate,
 } from "@/lib/customTemplateStorage";
+import {
+  CUSTOM_TEMPLATE_FILE_TYPES,
+  getCustomTemplateFileType,
+} from "@/lib/customTemplateFileTypes";
 
 export const runtime = "nodejs";
 
-const DOCX_MIME_TYPE =
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
+const PDF_SIGNATURE = Buffer.from("%PDF-");
 
 const authenticateRequest = (request) => {
   const token = request.headers
@@ -52,7 +55,10 @@ export const POST = async (request) => {
 
   if (!request.headers.get("content-type")?.startsWith("multipart/form-data")) {
     return NextResponse.json(
-      { error: "Expected multipart form data with a DOCX file and template name" },
+      {
+        error:
+          "Expected multipart form data with a DOCX or PDF file and template name",
+      },
       { status: 415 }
     );
   }
@@ -87,16 +93,14 @@ export const POST = async (request) => {
     typeof file.name !== "string"
   ) {
     return NextResponse.json(
-      { error: "A DOCX template file is required" },
+      { error: "A DOCX or PDF template file is required" },
       { status: 400 }
     );
   }
-  if (
-    file.type !== DOCX_MIME_TYPE ||
-    !file.name.toLowerCase().endsWith(".docx")
-  ) {
+  const fileType = getCustomTemplateFileType(file.name, file.type);
+  if (!fileType) {
     return NextResponse.json(
-      { error: "Template file must be a DOCX document" },
+      { error: "Template file must be a valid DOCX or PDF document" },
       { status: 415 }
     );
   }
@@ -118,23 +122,36 @@ export const POST = async (request) => {
     fileBuffer = Buffer.from(await file.arrayBuffer());
   } catch {
     return NextResponse.json(
-      { error: "Unable to read uploaded DOCX file" },
+      { error: "Unable to read uploaded template file" },
       { status: 400 }
     );
   }
-  try {
-    const zip = new PizZip(fileBuffer);
-    if (!zip.file("word/document.xml")) {
+  if (fileType === "pdf") {
+    if (
+      !fileBuffer
+        .subarray(0, Math.min(fileBuffer.length, 1024))
+        .includes(PDF_SIGNATURE)
+    ) {
+      return NextResponse.json(
+        { error: "Uploaded file is not a valid PDF document" },
+        { status: 400 }
+      );
+    }
+  } else {
+    try {
+      const zip = new PizZip(fileBuffer);
+      if (!zip.file("word/document.xml")) {
+        return NextResponse.json(
+          { error: "Uploaded file is not a valid DOCX document" },
+          { status: 400 }
+        );
+      }
+    } catch {
       return NextResponse.json(
         { error: "Uploaded file is not a valid DOCX document" },
         { status: 400 }
       );
     }
-  } catch {
-    return NextResponse.json(
-      { error: "Uploaded file is not a valid DOCX document" },
-      { status: 400 }
-    );
   }
 
   try {
@@ -142,6 +159,7 @@ export const POST = async (request) => {
       name: name.trim(),
       originalFileName: file.name,
       fileBuffer,
+      fileType,
     });
     return NextResponse.json({ template }, { status: 201 });
   } catch (error) {

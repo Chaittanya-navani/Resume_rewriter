@@ -24,6 +24,8 @@ Alternatively, you can download the repository as a ZIP file:
 ## Prerequisites
 
 This project requires Node.js version 22 or higher.
+PDF custom-template transformation also requires Python 3.10 or higher and the
+Python dependencies in `requirements.txt`.
 
 ### Installing Node.js
 
@@ -44,6 +46,17 @@ Install the project dependencies:
 ```bash
 npm install
 ```
+
+Install the Python dependency used to convert uploaded PDF templates to DOCX
+before the existing custom-template analysis and rendering pipeline:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+The conversion adapter uses `python` on Windows and `python3` on other
+platforms. Set `PDF_TO_DOCX_PYTHON` if the Python executable with `pdf2docx`
+installed is not the default one.
 
 ### Troubleshooting Installation Issues
 

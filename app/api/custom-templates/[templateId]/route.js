@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import jwt from "jsonwebtoken";
 import { getCustomTemplateFile } from "@/lib/customTemplateStorage";
+import { CUSTOM_TEMPLATE_FILE_TYPES } from "@/lib/customTemplateFileTypes";
 
 export const runtime = "nodejs";
 
@@ -43,12 +44,13 @@ export const GET = async (request, { params }) => {
         { status: 404 }
       );
     }
+    const fileTypeInfo =
+      CUSTOM_TEMPLATE_FILE_TYPES[savedTemplate.template.fileType];
 
     return new NextResponse(savedTemplate.fileBuffer, {
       status: 200,
       headers: {
-        "Content-Type":
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "Content-Type": fileTypeInfo.mimeType,
         "Content-Disposition": `attachment; filename="${savedTemplate.template.storedFileName}"`,
         "Content-Length": String(savedTemplate.fileBuffer.length),
         "Cache-Control": "no-store",

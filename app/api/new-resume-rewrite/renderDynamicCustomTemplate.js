@@ -104,7 +104,12 @@ const sanitizeAchievementParagraph = (paragraph) => {
   }
 };
 
-const replaceParagraphText = (paragraph, value, labelPrefix = "") => {
+const replaceParagraphText = (
+  paragraph,
+  value,
+  labelPrefix = "",
+  preserveUnstyledValue = false
+) => {
   const properties = getParagraphProperties(paragraph);
   const sourceRuns = getDescendants(paragraph, "r");
   const firstRunProperties = getRunProperties(paragraph);
@@ -139,7 +144,7 @@ const replaceParagraphText = (paragraph, value, labelPrefix = "") => {
     firstRunProperties;
   const contentRunProperties =
     (contentRun && getWordChildren(contentRun, "rPr")[0]) ||
-    firstRunProperties;
+    (labelPrefix && preserveUnstyledValue ? null : firstRunProperties);
   while (paragraph.firstChild) {
     paragraph.removeChild(paragraph.firstChild);
   }
@@ -641,11 +646,12 @@ const getSectionRank = (section) => {
 const getFallbackContentLines = (field, candidate) => {
   if (field === "contactInformation") {
     const name = formatText(candidate?.name);
+    const contactFields = getCandidateContactFields(candidate);
     const details = [
-      candidate?.email,
-      candidate?.phone,
-      candidate?.location,
-      candidate?.linkedIn,
+      ...contactFields.email,
+      ...contactFields.phone,
+      ...contactFields.location,
+      ...contactFields.linkedIn,
     ]
       .map(formatText)
       .filter(Boolean)
@@ -883,7 +889,85 @@ const isSectionHeadingParagraph = (paragraph, headingTerms) => {
   );
 };
 
-const getHeaderContactLine = (paragraph, candidate) => {
+const CONTACT_FIELD_LABELS = [
+  { field: "name", aliases: ["candidate name", "full name", "name"] },
+  {
+    field: "title",
+    aliases: [
+      "professional title",
+      "job title",
+      "designation",
+      "headline",
+      "title",
+      "position",
+    ],
+  },
+  { field: "email", aliases: ["email address", "e-mail", "email"] },
+  {
+    field: "phone",
+    aliases: ["phone number", "mobile number", "telephone", "mobile", "phone", "tel"],
+  },
+  {
+    field: "location",
+    aliases: ["location", "address", "city"],
+  },
+  {
+    field: "linkedIn",
+    aliases: ["linkedin profile", "linkedin url", "linkedin"],
+  },
+];
+
+const getContactLabel = (text) => {
+  const aliases = CONTACT_FIELD_LABELS.flatMap(({ field, aliases }) =>
+    aliases.map((alias) => ({ field, alias }))
+  ).sort((left, right) => right.alias.length - left.alias.length);
+  const alternatives = aliases
+    .map(({ alias }) =>
+      alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")
+    )
+    .join("|");
+  const match = String(text || "").match(
+    new RegExp(
+      `^(\\s*(?:${alternatives}))(?:(\\s*[:：|–—-]\\s*)|(\\s+)|$)(.*)$`,
+      "i"
+    )
+  );
+  if (!match) return null;
+
+  const normalizedLabel = normalizeText(match[1]);
+  const definition = aliases.find(
+    ({ alias }) => normalizeText(alias) === normalizedLabel
+  );
+  if (!definition) return null;
+
+  return {
+    field: definition.field,
+    label: match[1],
+    separator: match[2] || match[3] || "",
+    value: match[4] || "",
+  };
+};
+
+const getContactFieldValue = (field, candidate) => {
+  if (field === "name") return formatText(candidate?.name);
+  if (field === "title") return getCandidateHeadline(candidate);
+  const contactValues = getCandidateContactFields(candidate)[field] || [];
+  return contactValues.map(formatText).filter(Boolean);
+};
+
+const claimContactValue = (field, candidate, usedValues) => {
+  const values = getContactFieldValue(field, candidate);
+  const candidates = Array.isArray(values) ? values : [values];
+  const value = candidates.find(
+    (candidateValue) =>
+      candidateValue &&
+      !usedValues.has(normalizeText(candidateValue))
+  );
+  if (value) usedValues.add(normalizeText(value));
+  return value || "";
+};
+
+const getHeaderContactLine = (paragraph, candidate, usedValues) => {
   const templateText = getParagraphText(paragraph);
   const separator =
     templateText.match(/\s*(?:\||•|·|—|–|\/|,|;)\s*/)?.[0] || " | ";
@@ -911,9 +995,14 @@ const getHeaderContactLine = (paragraph, candidate) => {
   for (const field of order) {
     for (const value of contactFields[field]) {
       const normalized = normalizeText(value);
-      if (normalized && !seen.has(normalized)) {
+      if (
+        normalized &&
+        !seen.has(normalized) &&
+        !usedValues.has(normalized)
+      ) {
         values.push(value);
         seen.add(normalized);
+        usedValues.add(normalized);
       }
     }
   }
@@ -929,76 +1018,186 @@ const getCandidateHeadline = (candidate) =>
       getArray(candidate?.workExperience)[0]?.role
   );
 
+const getUnlabeledContactField = (text) => {
+  if (/@/.test(text)) return "email";
+  if (/linkedin\.com/i.test(text)) return "linkedIn";
+  if (/(?:\+?\d[\d ().-]{6,}\d)/.test(text)) return "phone";
+  return null;
+};
+
+const renderContactParagraphs = (
+  paragraphs,
+  candidate,
+  generated,
+  protectedNodes,
+  headingParagraphs,
+  headingTerms,
+  usedContactValues
+) => {
+  const paragraphSet = new Set(paragraphs);
+  let renderedContact = false;
+
+  for (const paragraph of paragraphs) {
+    if (
+      generated.has(paragraph) ||
+      headingParagraphs.has(paragraph) ||
+      hasSectionProperties(paragraph)
+    ) {
+      continue;
+    }
+
+    const text = getParagraphText(paragraph);
+    if (!text.trim()) continue;
+    const label = getContactLabel(text);
+    if (label) {
+      renderedContact = true;
+      const value = claimContactValue(
+        label.field,
+        candidate,
+        usedContactValues
+      );
+      if (label.value) {
+        const labelPrefix = `${label.label}${label.separator}`;
+        replaceParagraphText(
+          paragraph,
+          value ? `${labelPrefix}${value}` : label.label.trimEnd(),
+          value ? labelPrefix : "",
+          true
+        );
+        generated.add(paragraph);
+      } else {
+        protectedNodes.add(paragraph);
+        const siblings = getWordChildren(paragraph.parentNode, "p");
+        const paragraphIndex = siblings.indexOf(paragraph);
+        let valueParagraph = null;
+        for (const sibling of siblings.slice(paragraphIndex + 1)) {
+          if (!paragraphSet.has(sibling)) break;
+          if (
+            headingParagraphs.has(sibling) ||
+            isSectionHeadingParagraph(sibling, headingTerms)
+          ) {
+            break;
+          }
+          if (!getParagraphText(sibling).trim()) continue;
+          if (getContactLabel(getParagraphText(sibling))) break;
+          valueParagraph = sibling;
+          break;
+        }
+
+        if (valueParagraph) {
+          replaceParagraphText(valueParagraph, value);
+          generated.add(valueParagraph);
+        } else if (value) {
+          replaceParagraphText(paragraph, `${label.label}: ${value}`);
+          generated.add(paragraph);
+          protectedNodes.delete(paragraph);
+        }
+      }
+      continue;
+    }
+
+    const hasContactSeparator =
+      text.split(/\s*(?:\||•|·|—|–|\/|,|;)\s*/).length > 1;
+    if (hasContactSeparator && isHeaderContactParagraph(paragraph)) {
+      replaceParagraphText(
+        paragraph,
+        getHeaderContactLine(paragraph, candidate, usedContactValues)
+      );
+      generated.add(paragraph);
+      renderedContact = true;
+      continue;
+    }
+
+    const field = getUnlabeledContactField(text);
+    if (!field) continue;
+    renderedContact = true;
+    replaceParagraphText(
+      paragraph,
+      claimContactValue(field, candidate, usedContactValues)
+    );
+    generated.add(paragraph);
+  }
+
+  return renderedContact;
+};
+
 const renderTemplateHeader = (
   bodyElements,
   orderedAnchors,
   headingTerms,
   candidate,
   generated,
+  protectedNodes,
+  headingParagraphs,
+  usedContactValues,
   diagnostics
 ) => {
-  const firstMainSection = orderedAnchors.find(
-    ({ section }) =>
-      normalizeCandidateField(section.candidateDataField) !==
-      "contactInformation"
-  );
-  if (!firstMainSection) return false;
+  const firstHeadingByContainer = new Map();
+  for (const anchor of orderedAnchors) {
+    const heading = anchor.headingNode;
+    if (heading?.localName !== "p" || !heading.parentNode) continue;
+    const siblings = getWordChildren(heading.parentNode);
+    const position = siblings.indexOf(heading);
+    const existing = firstHeadingByContainer.get(heading.parentNode);
+    if (!existing || position < existing.position) {
+      firstHeadingByContainer.set(heading.parentNode, {
+        heading,
+        position,
+        siblings,
+      });
+    }
+  }
 
-  const headerParagraphs = bodyElements
-    .slice(0, firstMainSection.bodyIndex)
-    .flatMap((node) =>
-      node.localName === "p" ? [node] : getDescendants(node, "p")
-    )
-    .filter(
-      (paragraph) =>
-        getParagraphText(paragraph).trim() &&
-        !isSectionHeadingParagraph(paragraph, headingTerms)
-    );
-  const contactParagraphs = headerParagraphs.filter(
-    isHeaderContactParagraph
-  );
-  const nameParagraph = headerParagraphs.find(
-    (paragraph) => !isHeaderContactParagraph(paragraph)
-  );
-  if (!nameParagraph || !contactParagraphs.length) return false;
+  let identityRendered = false;
+  let contactRendered = false;
+  let bestIdentityParagraphs = [];
+  for (const { position, siblings } of firstHeadingByContainer.values()) {
+    const prefixParagraphs = siblings
+      .slice(0, position)
+      .filter((node) => node.localName === "p");
+    contactRendered =
+      renderContactParagraphs(
+        prefixParagraphs,
+        candidate,
+        generated,
+        protectedNodes,
+        headingParagraphs,
+        headingTerms,
+        usedContactValues
+      ) || contactRendered;
 
-  const nameIndex = headerParagraphs.indexOf(nameParagraph);
-  const contactParagraph = contactParagraphs.find(
-    (paragraph) => headerParagraphs.indexOf(paragraph) > nameIndex
-  );
-  if (!contactParagraph) return false;
-  diagnostics.bodyHeaderFound = true;
-  if (!formatText(candidate?.name)) return false;
-
-  const contactIndex = headerParagraphs.indexOf(contactParagraph);
-  const titleParagraphs = headerParagraphs.slice(nameIndex + 1, contactIndex);
-  const headline = getCandidateHeadline(candidate);
-
-  replaceParagraphText(nameParagraph, formatText(candidate.name));
-  generated.add(nameParagraph);
-
-  titleParagraphs.forEach((paragraph, index) => {
-    replaceParagraphText(
-      paragraph,
-      index === 0 && headline ? headline : ""
-    );
-    generated.add(paragraph);
-  });
-
-  replaceParagraphText(
-    contactParagraph,
-    getHeaderContactLine(contactParagraph, candidate)
-  );
-  generated.add(contactParagraph);
-
-  contactParagraphs
-    .filter((paragraph) => paragraph !== contactParagraph)
-    .forEach((paragraph) => {
-      replaceParagraphText(paragraph, "");
-      generated.add(paragraph);
+    const identityParagraphs = prefixParagraphs.filter((paragraph) => {
+      const text = getParagraphText(paragraph);
+      return (
+        text.trim() &&
+        !headingParagraphs.has(paragraph) &&
+        !isSectionHeadingParagraph(paragraph, headingTerms) &&
+        !getContactLabel(text) &&
+        !getUnlabeledContactField(text) &&
+        !generated.has(paragraph)
+      );
     });
+    if (identityParagraphs.length > bestIdentityParagraphs.length) {
+      bestIdentityParagraphs = identityParagraphs;
+    }
+  }
 
-  return true;
+  const nameParagraph = bestIdentityParagraphs[0];
+  const titleParagraph = bestIdentityParagraphs[1];
+  if (nameParagraph) {
+    replaceParagraphText(nameParagraph, formatText(candidate?.name));
+    generated.add(nameParagraph);
+    identityRendered = true;
+  }
+  if (titleParagraph) {
+    replaceParagraphText(titleParagraph, getCandidateHeadline(candidate));
+    generated.add(titleParagraph);
+    identityRendered = true;
+  }
+
+  diagnostics.bodyHeaderFound = identityRendered || contactRendered;
+  diagnostics.identityRendered = identityRendered;
+  return { contactRendered };
 };
 
 const hasListFormatting = (paragraph) => {
@@ -1805,14 +2004,19 @@ export const renderDynamicCustomTemplate = async (
 
   const headingTerms = getHeaderTerms(templateAnalysis);
   const headerDiagnostics = { bodyHeaderFound: false };
-  const headerLayoutRendered = renderTemplateHeader(
+  const usedContactValues = new Set();
+  const headerRendering = renderTemplateHeader(
     bodyElements,
     orderedAnchors,
     headingTerms,
     candidate,
     generated,
+    protectedHeadings,
+    headingParagraphs,
+    usedContactValues,
     headerDiagnostics
   );
+  const headerLayoutRendered = headerRendering.contactRendered;
   const contactReplacement = replacements.find(
     (replacement) => replacement.field === "contactInformation"
   );
@@ -1939,7 +2143,6 @@ export const renderDynamicCustomTemplate = async (
     const generatedBefore = certificationDiagnostic
       ? new Set(generated)
       : null;
-    if (headerLayoutRendered && field === "contactInformation") continue;
     const table = regionNodes.find((node) => node.localName === "tbl");
     if (field === "achievements") {
       console.log("[Custom DOCX] Achievement rendering path:", {
@@ -1952,7 +2155,20 @@ export const renderDynamicCustomTemplate = async (
         regionNodeTypes: regionNodes.map((node) => node.localName),
       });
     }
-    if (table && field) {
+    if (field === "contactInformation") {
+      const contactParagraphs = regionNodes.flatMap((node) =>
+        node.localName === "p" ? [node] : getDescendants(node, "p")
+      );
+      renderContactParagraphs(
+        contactParagraphs,
+        candidate,
+        generated,
+        protectedHeadings,
+        headingParagraphs,
+        headingTerms,
+        usedContactValues
+      );
+    } else if (table && field) {
       const achievementParagraphPrototype =
         field === "achievements"
           ? getDescendants(table, "p").find((paragraph) =>
