@@ -4,6 +4,11 @@ import { headers } from "next/headers";
 import { DocxLoader } from "@langchain/community/document_loaders/fs/docx";
 import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
 import { getStructureData } from "./getStructureData";
+import { extractCustomTemplateStructure } from "./extractCustomTemplateStructure";
+import { analyzeCustomTemplate } from "./analyzeCustomTemplate";
+import { readCustomTemplateDocumentStructure } from "./readCustomTemplateDocumentStructure";
+import { mapCustomTemplateSections } from "./mapCustomTemplateSections";
+import { renderDynamicCustomTemplate } from "./renderDynamicCustomTemplate";
 import { generateDocx as generateTemplate1 } from "@/templates/template1";
 import { generateDocx as generateTemplate2 } from "@/templates/template2";
 
@@ -71,6 +76,7 @@ const validateText = (text) => {
 };
 
 export const POST = async (req) => {
+  const requestStart = Date.now();
   const headersList = await headers();
   try {
     authenticateRequest(headersList);
@@ -84,37 +90,133 @@ export const POST = async (req) => {
     const inputType = formData.get("inputType") || "file";
     const templateOption = formData.get("templateOption");
     const modelOption = formData.get("modelOption");
+    console.log("Selected AI model:", modelOption);
+    let customTemplate;
+    let customTemplateAnalysis;
+    let customTemplateMapping;
+
+    if (templateOption === "custom") {
+      customTemplate = formData.get("customTemplate");
+      if (!customTemplate) {
+        throw new Error("Custom template file is required");
+      }
+      if (!(customTemplate instanceof Blob)) {
+        throw new Error("Custom template must be a valid PDF or DOCX file");
+      }
+      if (
+        ![
+          "application/pdf",
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ].includes(customTemplate.type)
+      ) {
+        throw new Error("Custom template must be a PDF or DOCX file");
+      }
+      validateFile(customTemplate);
+      if (
+        customTemplate.type ===
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      ) {
+        const templateStructure = await extractCustomTemplateStructure(
+          customTemplate
+        );
+        customTemplateAnalysis = await analyzeCustomTemplate(
+          templateStructure.html,
+          modelOption
+        );
+        console.log("Custom DOCX template analysis:", customTemplateAnalysis);
+        const documentStructure =
+          await readCustomTemplateDocumentStructure(customTemplate);
+        customTemplateMapping = mapCustomTemplateSections(
+          customTemplateAnalysis,
+          documentStructure
+        );
+        console.log("Custom DOCX document structure:", {
+          elementCount: documentStructure.elements.length,
+          paragraphCount: documentStructure.paragraphCount,
+          tableCount: documentStructure.tableCount,
+          sectionCount: documentStructure.sections.length,
+        });
+        console.log(
+          "Custom DOCX dynamic template mapping:",
+          JSON.stringify(customTemplateMapping, null, 2)
+        );
+      }
+    }
 
     let extractedText;
 
-    if (inputType === "file") {
-      const file = formData.get("file");
-      if (!file || !(file instanceof Blob)) {
-        throw new Error("Invalid file upload");
+    const extractionStart = Date.now();
+    try {
+      if (inputType === "file") {
+        const file = formData.get("file");
+        if (!file || !(file instanceof Blob)) {
+          throw new Error("Invalid file upload");
+        }
+        validateFile(file);
+        // Process document
+        extractedText = await processDocument(file);
+      } else if (inputType === "text") {
+        const text = formData.get("text");
+        if (!text || typeof text !== "string") {
+          throw new Error("Invalid text input");
+        }
+        // Validate and process text
+        extractedText = validateText(text);
+      } else {
+        throw new Error("Invalid input type specified");
       }
-      validateFile(file);
-      // Process document
-      extractedText = await processDocument(file);
-    } else if (inputType === "text") {
-      const text = formData.get("text");
-      if (!text || typeof text !== "string") {
-        throw new Error("Invalid text input");
-      }
-      // Validate and process text
-      extractedText = validateText(text);
-    } else {
-      throw new Error("Invalid input type specified");
+    } finally {
+      console.log(
+        `Document text extraction took ${Date.now() - extractionStart} ms`
+      );
     }
 
     // Process content with AI model
-    const result = await getStructureData(extractedText, modelOption);
+    const aiStart = Date.now();
+    let result;
+    try {
+      result = await getStructureData(extractedText, modelOption);
+    } finally {
+      console.log(`AI processing took ${Date.now() - aiStart} ms`);
+    }
     console.log(result, "resule");
 
     // Generate document
-    const docBuffer =
-      templateOption === "1"
-        ? await generateTemplate1(result)
-        : await generateTemplate2(result);
+    const docxStart = Date.now();
+    let docBuffer;
+    try {
+      switch (templateOption) {
+        case "1":
+          docBuffer = await generateTemplate1(result);
+          break;
+        case "2":
+          docBuffer = await generateTemplate2(result);
+          break;
+        case "custom":
+          if (
+            customTemplate.type !==
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          ) {
+            throw new Error(
+              "Custom template generation currently supports DOCX files only"
+            );
+          }
+          if (!customTemplateAnalysis || !customTemplateMapping) {
+            throw new Error("Custom DOCX template analysis is unavailable");
+          }
+          docBuffer = await renderDynamicCustomTemplate(
+            customTemplate,
+            result,
+            customTemplateAnalysis,
+            customTemplateMapping
+          );
+          break;
+        default:
+          throw new Error(`Unsupported template option: ${templateOption}`);
+      }
+    } finally {
+      console.log(`DOCX generation took ${Date.now() - docxStart} ms`);
+    }
    console.log(docBuffer, "docBuffer");
     // Prepare response
     const fileName = `${result?.name}_resume.docx`;
@@ -142,5 +244,7 @@ export const POST = async (req) => {
       { error: error.message || "Internal server error" },
       { status: error.status || 500 }
     );
+  } finally {
+    console.log(`Total resume rewrite request took ${Date.now() - requestStart} ms`);
   }
 };

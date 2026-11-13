@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -11,9 +11,18 @@ import { Textarea } from "@/components/ui/textarea";
 import { motion } from "framer-motion";
 import { FileText, Upload, CheckCircle, AlertCircle } from "lucide-react";
 
+const DOCX_MIME_TYPE =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 export default function RewriteComponent() {
   const [file, setFile] = useState(null);
+  const [customTemplates, setCustomTemplates] = useState([]);
+  const [selectedCustomTemplateId, setSelectedCustomTemplateId] = useState("");
+  const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [showTemplateUpload, setShowTemplateUpload] = useState(false);
+  const [newTemplateName, setNewTemplateName] = useState("");
+  const [newTemplateFile, setNewTemplateFile] = useState(null);
+  const [uploadingTemplate, setUploadingTemplate] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [templateOption, setTemplateOption] = useState("1");
@@ -41,9 +50,127 @@ export default function RewriteComponent() {
     maxFiles: 1,
   });
 
+  const loadCustomTemplates = useCallback(async (preferredTemplateId) => {
+    setLoadingTemplates(true);
+    setError(null);
+    try {
+      const token = localStorage.getItem("token");
+      const response = await fetch("/api/custom-templates", {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || "Unable to load saved templates");
+      }
+      if (!Array.isArray(result.templates)) {
+        throw new Error("Saved templates response is invalid");
+      }
+
+      setCustomTemplates(result.templates);
+      setSelectedCustomTemplateId((currentTemplateId) => {
+        const templateId = preferredTemplateId || currentTemplateId;
+        return result.templates.some(({ id }) => id === templateId)
+          ? templateId
+          : result.templates[0]?.id || "";
+      });
+      return result.templates;
+    } catch (loadError) {
+      setError(loadError.message || "Unable to load saved templates");
+      return null;
+    } finally {
+      setLoadingTemplates(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (templateOption === "custom") {
+      loadCustomTemplates();
+    }
+  }, [templateOption, loadCustomTemplates]);
+
+  const handleTemplateFileChange = (event) => {
+    const selectedFile = event.target.files?.[0] || null;
+    event.target.value = "";
+    if (!selectedFile) {
+      setNewTemplateFile(null);
+      return;
+    }
+    if (
+      selectedFile.type !== DOCX_MIME_TYPE ||
+      !selectedFile.name.toLowerCase().endsWith(".docx")
+    ) {
+      setNewTemplateFile(null);
+      setError("Please select a valid DOCX template file.");
+      return;
+    }
+    if (selectedFile.size > 5 * 1024 * 1024) {
+      setNewTemplateFile(null);
+      setError("Template file must be 5 MB or smaller.");
+      return;
+    }
+
+    setError(null);
+    setNewTemplateFile(selectedFile);
+  };
+
+  const handleUploadTemplate = async () => {
+    if (!newTemplateName.trim()) {
+      setError("Please enter a name for your template.");
+      return;
+    }
+    if (!newTemplateFile) {
+      setError("Please select a DOCX template file.");
+      return;
+    }
+
+    setUploadingTemplate(true);
+    setError(null);
+    const formData = new FormData();
+    formData.append("name", newTemplateName.trim());
+    formData.append("file", newTemplateFile);
+
+    try {
+      const token = localStorage.getItem("token");
+      const response = await fetch("/api/custom-templates", {
+        method: "POST",
+        body: formData,
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || "Unable to upload template");
+      }
+      if (!result.template?.id) {
+        throw new Error("Template upload response is invalid");
+      }
+
+      const templates = await loadCustomTemplates(result.template.id);
+      setNewTemplateName("");
+      setNewTemplateFile(null);
+      setShowTemplateUpload(false);
+      if (templates) {
+        toast.success("Custom template saved.");
+      }
+    } catch (uploadError) {
+      setError(uploadError.message || "Unable to upload template");
+      toast.error(uploadError.message || "Unable to upload template");
+    } finally {
+      setUploadingTemplate(false);
+    }
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError(null);
+
+    if (templateOption === "custom" && !selectedCustomTemplateId) {
+      setError("Please select a saved template or upload a new one.");
+      return;
+    }
 
     if (inputTab === "file" && !file) {
       setError("Please upload your resume file first.");
@@ -70,6 +197,39 @@ export default function RewriteComponent() {
     formData.append("modelOption", modelOption);
 
     try {
+      if (templateOption === "custom") {
+        const selectedTemplate = customTemplates.find(
+          ({ id }) => id === selectedCustomTemplateId
+        );
+        const templateResponse = await fetch(
+          `/api/custom-templates/${encodeURIComponent(
+            selectedCustomTemplateId
+          )}`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          }
+        );
+        const templateResult = templateResponse.ok
+          ? null
+          : await templateResponse.json();
+        if (!templateResponse.ok) {
+          throw new Error(
+            templateResult?.error || "Unable to download selected template"
+          );
+        }
+        const templateBlob = await templateResponse.blob();
+        if (!templateBlob.size) {
+          throw new Error("Selected template file is empty");
+        }
+        formData.append(
+          "customTemplate",
+          templateBlob,
+          selectedTemplate?.originalFileName || "custom-template.docx"
+        );
+      }
+
       const response = await fetch("/api/new-resume-rewrite", {
         method: "POST",
         body: formData,
@@ -262,18 +422,169 @@ export default function RewriteComponent() {
                     </div>
                   </Label>
                 </div>
-                <div className="flex items-center space-x-2 bg-gray-100 border border-gray-200 rounded-lg p-3 opacity-60 flex-1">
-                  <RadioGroupItem value="chatgpt" id="chatgpt" disabled />
+                <div className="flex items-center space-x-2 bg-white border border-gray-200 rounded-lg p-3 transition-colors hover:bg-gray-50 cursor-pointer flex-1">
+                  <RadioGroupItem value="chatgpt" id="chatgpt" />
                   <Label
                     htmlFor="chatgpt"
-                    className="cursor-not-allowed flex-1"
+                    className="cursor-pointer flex-1"
                   >
                     <div className="font-medium">ChatGPT</div>
-                    <div className="text-xs text-gray-500">Coming soon</div>
+                    <div className="text-xs text-gray-500">
+                      OpenAI GPT-4o
+                    </div>
                   </Label>
                 </div>
               </RadioGroup>
             </div>
+
+            <div>
+              <Label className="block text-gray-700 font-medium mb-2">
+                Choose Resume Template
+              </Label>
+              <RadioGroup
+                value={templateOption}
+                onValueChange={(value) => {
+                  setTemplateOption(value);
+                  setError(null);
+                }}
+                className="flex flex-col sm:flex-row gap-4"
+              >
+                <div className="flex items-center space-x-2 bg-white border border-gray-200 rounded-lg p-3 transition-colors hover:bg-gray-50 cursor-pointer flex-1">
+                  <RadioGroupItem value="1" id="template-1" />
+                  <Label htmlFor="template-1" className="cursor-pointer flex-1">
+                    <div className="font-medium">Template 1</div>
+                    <div className="text-xs text-gray-500">
+                      Classic professional resume layout
+                    </div>
+                  </Label>
+                </div>
+                <div className="flex items-center space-x-2 bg-white border border-gray-200 rounded-lg p-3 transition-colors hover:bg-gray-50 cursor-pointer flex-1">
+                  <RadioGroupItem value="2" id="template-2" />
+                  <Label htmlFor="template-2" className="cursor-pointer flex-1">
+                    <div className="font-medium">Template 2</div>
+                    <div className="text-xs text-gray-500">
+                      Modern professional resume layout
+                    </div>
+                  </Label>
+                </div>
+                <div className="flex items-center space-x-2 bg-white border border-gray-200 rounded-lg p-3 transition-colors hover:bg-gray-50 cursor-pointer flex-1">
+                  <RadioGroupItem value="custom" id="template-custom" />
+                  <Label
+                    htmlFor="template-custom"
+                    className="cursor-pointer flex-1"
+                  >
+                    <div className="font-medium">Custom Template</div>
+                    <div className="text-xs text-gray-500">
+                      Save and reuse your own DOCX templates
+                    </div>
+                  </Label>
+                </div>
+              </RadioGroup>
+            </div>
+
+            {templateOption === "custom" && (
+              <div className="space-y-4 rounded-xl border border-gray-200 bg-gray-50 p-4">
+                <div className="space-y-2">
+                  <Label
+                    htmlFor="saved-custom-template"
+                    className="text-gray-700"
+                  >
+                    Select a saved template
+                  </Label>
+                  <select
+                    id="saved-custom-template"
+                    value={selectedCustomTemplateId}
+                    onChange={(event) =>
+                      setSelectedCustomTemplateId(event.target.value)
+                    }
+                    disabled={loadingTemplates || !customTemplates.length}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-800 disabled:bg-gray-100"
+                  >
+                    <option value="">
+                      {loadingTemplates
+                        ? "Loading saved templates..."
+                        : "Select a template"}
+                    </option>
+                    {customTemplates.map((template) => (
+                      <option key={template.id} value={template.id}>
+                        {template.name}
+                      </option>
+                    ))}
+                  </select>
+                  {!loadingTemplates && !customTemplates.length && (
+                    <p className="text-sm text-gray-500">
+                      No saved templates yet. Upload a DOCX template to get
+                      started.
+                    </p>
+                  )}
+                  {loadingTemplates && (
+                    <p className="text-sm text-gray-500">
+                      Loading saved templates...
+                    </p>
+                  )}
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setShowTemplateUpload((show) => !show);
+                    setError(null);
+                  }}
+                  className="w-full"
+                >
+                  {showTemplateUpload
+                    ? "Cancel Upload"
+                    : "Upload New Template"}
+                </Button>
+
+                {showTemplateUpload && (
+                  <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="new-template-name">Template name</Label>
+                      <input
+                        id="new-template-name"
+                        type="text"
+                        value={newTemplateName}
+                        maxLength={120}
+                        onChange={(event) =>
+                          setNewTemplateName(event.target.value)
+                        }
+                        placeholder="e.g. Modern Technical Resume"
+                        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-800"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="new-template-file">DOCX file</Label>
+                      <input
+                        id="new-template-file"
+                        type="file"
+                        accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        onChange={handleTemplateFileChange}
+                        className="w-full text-sm text-gray-700"
+                      />
+                      {newTemplateFile && (
+                        <p className="text-sm text-gray-500">
+                          Selected: {newTemplateFile.name}
+                        </p>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      onClick={handleUploadTemplate}
+                      disabled={
+                        uploadingTemplate ||
+                        !newTemplateName.trim() ||
+                        !newTemplateFile
+                      }
+                      className="w-full"
+                    >
+                      {uploadingTemplate ? "Saving Template..." : "Save Template"}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <Button
               type="submit"

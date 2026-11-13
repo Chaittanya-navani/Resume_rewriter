@@ -16,6 +16,7 @@ node_modules
 
 # production
 /build
+/storage/custom-templates/
 
 # misc
 .DS_Store

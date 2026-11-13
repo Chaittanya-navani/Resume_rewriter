@@ -1,0 +1,154 @@
+import { NextResponse } from "next/server";
+import jwt from "jsonwebtoken";
+import PizZip from "pizzip";
+import {
+  listCustomTemplates,
+  saveCustomTemplate,
+} from "@/lib/customTemplateStorage";
+
+export const runtime = "nodejs";
+
+const DOCX_MIME_TYPE =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const MAX_FILE_SIZE = 5 * 1024 * 1024;
+
+const authenticateRequest = (request) => {
+  const token = request.headers
+    .get("authorization")
+    ?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token) return "Authorization header with Bearer token is required";
+
+  try {
+    jwt.verify(token, process.env.JWT_SECRET);
+    return null;
+  } catch {
+    return "Invalid or expired token";
+  }
+};
+
+export const GET = async (request) => {
+  const authenticationError = authenticateRequest(request);
+  if (authenticationError) {
+    return NextResponse.json({ error: authenticationError }, { status: 401 });
+  }
+
+  try {
+    const templates = await listCustomTemplates();
+    return NextResponse.json({ templates });
+  } catch (error) {
+    console.error("Unable to list custom templates:", error);
+    return NextResponse.json(
+      { error: "Unable to read saved custom templates" },
+      { status: 500 }
+    );
+  }
+};
+
+export const POST = async (request) => {
+  const authenticationError = authenticateRequest(request);
+  if (authenticationError) {
+    return NextResponse.json({ error: authenticationError }, { status: 401 });
+  }
+
+  if (!request.headers.get("content-type")?.startsWith("multipart/form-data")) {
+    return NextResponse.json(
+      { error: "Expected multipart form data with a DOCX file and template name" },
+      { status: 415 }
+    );
+  }
+
+  let formData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return NextResponse.json(
+      { error: "Unable to read uploaded form data" },
+      { status: 400 }
+    );
+  }
+
+  const name = formData.get("name");
+  const file = formData.get("file");
+  if (typeof name !== "string" || !name.trim()) {
+    return NextResponse.json(
+      { error: "A template name is required" },
+      { status: 400 }
+    );
+  }
+  if (name.trim().length > 120) {
+    return NextResponse.json(
+      { error: "Template name must be 120 characters or fewer" },
+      { status: 400 }
+    );
+  }
+  if (
+    !file ||
+    typeof file.arrayBuffer !== "function" ||
+    typeof file.name !== "string"
+  ) {
+    return NextResponse.json(
+      { error: "A DOCX template file is required" },
+      { status: 400 }
+    );
+  }
+  if (
+    file.type !== DOCX_MIME_TYPE ||
+    !file.name.toLowerCase().endsWith(".docx")
+  ) {
+    return NextResponse.json(
+      { error: "Template file must be a DOCX document" },
+      { status: 415 }
+    );
+  }
+  if (!file.size) {
+    return NextResponse.json(
+      { error: "Template file cannot be empty" },
+      { status: 400 }
+    );
+  }
+  if (file.size > MAX_FILE_SIZE) {
+    return NextResponse.json(
+      { error: "Template file exceeds the 5 MB limit" },
+      { status: 413 }
+    );
+  }
+
+  let fileBuffer;
+  try {
+    fileBuffer = Buffer.from(await file.arrayBuffer());
+  } catch {
+    return NextResponse.json(
+      { error: "Unable to read uploaded DOCX file" },
+      { status: 400 }
+    );
+  }
+  try {
+    const zip = new PizZip(fileBuffer);
+    if (!zip.file("word/document.xml")) {
+      return NextResponse.json(
+        { error: "Uploaded file is not a valid DOCX document" },
+        { status: 400 }
+      );
+    }
+  } catch {
+    return NextResponse.json(
+      { error: "Uploaded file is not a valid DOCX document" },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const template = await saveCustomTemplate({
+      name: name.trim(),
+      originalFileName: file.name,
+      fileBuffer,
+    });
+    return NextResponse.json({ template }, { status: 201 });
+  } catch (error) {
+    console.error("Unable to save custom template:", error);
+    return NextResponse.json(
+      { error: "Unable to save custom template due to a storage error" },
+      { status: 500 }
+    );
+  }
+};
