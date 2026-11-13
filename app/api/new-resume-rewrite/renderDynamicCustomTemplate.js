@@ -720,6 +720,31 @@ const resolveXmlPath = (document, path) => {
 const findBodyIndex = (bodyElements, element) =>
   bodyElements.findIndex((candidate) => candidate === element);
 
+const getMappedHeadingParagraph = (document, section, source, anchor) => {
+  const mappedHeading = source?.headingPath
+    ? resolveXmlPath(document, source.headingPath)
+    : anchor?.localName === "p"
+      ? anchor
+      : null;
+  if (mappedHeading?.localName === "p") return mappedHeading;
+  if (anchor?.localName !== "tbl") return null;
+
+  const headingTerms = [section.templateSectionName, ...(section.headings || [])]
+    .map(normalizeText)
+    .filter(Boolean);
+  return (
+    getDescendants(anchor, "p").find((paragraph) => {
+      const text = normalizeText(getParagraphText(paragraph));
+      return headingTerms.some(
+        (heading) =>
+          text === heading ||
+          text.startsWith(`${heading} `) ||
+          text.endsWith(` ${heading}`)
+      );
+    }) || null
+  );
+};
+
 const hasSectionProperties = (paragraph) =>
   Boolean(
     getWordChildren(
@@ -740,7 +765,18 @@ const getTemplateAnchors = (mapping, document, bodyElements) =>
       bodyIndex = findBodyIndex(bodyElements, sourceElement);
     }
 
-    return { section, bodyIndex, source };
+    const bodyAnchor = bodyElements[bodyIndex] || anchor;
+    return {
+      section,
+      bodyIndex,
+      source,
+      headingNode: getMappedHeadingParagraph(
+        document,
+        section,
+        source,
+        bodyAnchor
+      ),
+    };
   });
 
 const getHeaderTerms = (templateAnalysis) => {
@@ -1294,7 +1330,8 @@ const renderParagraphRegion = (
   achievementFallbackPrototype,
   headingParagraphs,
   headingTerms,
-  achievementDiagnostics
+  achievementDiagnostics,
+  parentContainer = body
 ) => {
   const prototype = regionNodes.find((node) => node.localName === "p") || null;
   const descriptors = getStructuredParagraphDescriptors(field, regionNodes);
@@ -1455,11 +1492,11 @@ const renderParagraphRegion = (
   }
   for (const node of regionNodes) {
     if (node.localName !== "p" || !hasSectionProperties(node)) {
-      body.removeChild(node);
+      if (node.parentNode === parentContainer) parentContainer.removeChild(node);
     }
   }
   for (const paragraph of paragraphs) {
-    body.insertBefore(paragraph, insertionPoint);
+    parentContainer.insertBefore(paragraph, insertionPoint);
   }
 };
 
@@ -1471,7 +1508,8 @@ const renderProjectParagraphRegion = (
   rows,
   generated,
   candidate,
-  templateLabels
+  templateLabels,
+  parentContainer = body
 ) => {
   const descriptors = getProjectParagraphDescriptors(
     regionNodes,
@@ -1527,12 +1565,12 @@ const renderProjectParagraphRegion = (
 
   for (const node of regionNodes) {
     if (node.localName !== "p" || !hasSectionProperties(node)) {
-      body.removeChild(node);
+      if (node.parentNode === parentContainer) parentContainer.removeChild(node);
     }
   }
   let insertionPoint = anchor.nextSibling;
   for (const paragraph of paragraphs) {
-    body.insertBefore(paragraph, insertionPoint);
+    parentContainer.insertBefore(paragraph, insertionPoint);
   }
 };
 
@@ -1632,16 +1670,40 @@ export const renderDynamicCustomTemplate = async (
   const headingParagraphs = new Set();
   const orderedAnchors = anchors
     .filter(({ bodyIndex }) => bodyIndex >= 0)
-    .sort((left, right) => left.bodyIndex - right.bodyIndex);
-  for (let index = 1; index < orderedAnchors.length; index += 1) {
-    if (orderedAnchors[index - 1].bodyIndex === orderedAnchors[index].bodyIndex) {
-      throw new Error(
-        `Custom template sections share an unsupported content area: ${
-          orderedAnchors[index - 1].section.templateSectionName
-        } and ${orderedAnchors[index].section.templateSectionName}`
+    .sort((left, right) => {
+      if (left.bodyIndex !== right.bodyIndex) {
+        return left.bodyIndex - right.bodyIndex;
+      }
+      const bodyContainer = bodyElements[left.bodyIndex];
+      const paragraphs = getDescendants(bodyContainer, "p");
+      return (
+        paragraphs.indexOf(left.headingNode) -
+        paragraphs.indexOf(right.headingNode)
       );
+    });
+  const anchorsByBodyIndex = new Map();
+  for (const anchor of orderedAnchors) {
+    const siblings = anchorsByBodyIndex.get(anchor.bodyIndex) || [];
+    siblings.push(anchor);
+    anchorsByBodyIndex.set(anchor.bodyIndex, siblings);
+  }
+  for (const siblings of anchorsByBodyIndex.values()) {
+    if (siblings.length < 2) continue;
+    const headingNodes = siblings.map(({ headingNode }) => headingNode);
+    if (
+      headingNodes.some(
+        (headingNode) =>
+          headingNode?.localName !== "p" || !headingNode.parentNode
+      ) ||
+      new Set(headingNodes).size !== headingNodes.length
+    ) {
+      continue;
+    }
+    for (const anchor of siblings) {
+      anchor.sharedContainer = anchor.headingNode.parentNode;
     }
   }
+
   const replacements = [];
   const renderedFields = new Set();
 
@@ -1650,7 +1712,9 @@ export const renderDynamicCustomTemplate = async (
     const next = orderedAnchors
       .slice(index + 1)
       .find((anchor) => anchor.bodyIndex > current.bodyIndex);
-    const anchorNode = bodyElements[current.bodyIndex];
+    const anchorNode = current.sharedContainer
+      ? current.headingNode
+      : bodyElements[current.bodyIndex];
     if (anchorNode.localName !== "p" && anchorNode.localName !== "tbl") {
       throw new Error(
         `Unsupported custom template section anchor: ${current.section.templateSectionName}`
@@ -1660,22 +1724,52 @@ export const renderDynamicCustomTemplate = async (
       protectedHeadings.add(anchorNode);
       headingParagraphs.add(anchorNode);
     }
-    const mappedHeading = current.source?.headingPath
-      ? resolveXmlPath(document, current.source.headingPath)
-      : null;
-    if (mappedHeading?.localName === "p") headingParagraphs.add(mappedHeading);
+    const mappedHeading = current.headingNode;
+    if (mappedHeading?.localName === "p") {
+      headingParagraphs.add(mappedHeading);
+      protectedHeadings.add(mappedHeading);
+    }
 
     const isTableAnchor =
+      !current.sharedContainer &&
       current.source?.type === "table" &&
       resolveXmlPath(document, current.source.path) === anchorNode &&
       anchorNode.localName === "tbl";
-    const startIndex = isTableAnchor
-      ? current.bodyIndex
-      : current.bodyIndex + 1;
-    const endIndex = next ? next.bodyIndex : bodyElements.length;
-    const regionNodes = bodyElements
-      .slice(startIndex, endIndex)
-      .filter((node) => node.localName !== "sectPr");
+    let container = body;
+    let regionNodes;
+    let startIndex;
+    let endIndex;
+    if (current.sharedContainer) {
+      container = current.sharedContainer;
+      const containerElements = getWordChildren(container);
+      const headingIndex = containerElements.indexOf(anchorNode);
+      const nextNestedHeading = orderedAnchors
+        .filter(
+          (anchor) =>
+            anchor.sharedContainer === container &&
+            getWordChildren(container).indexOf(anchor.headingNode) > headingIndex
+        )
+        .sort(
+          (left, right) =>
+            getWordChildren(container).indexOf(left.headingNode) -
+            getWordChildren(container).indexOf(right.headingNode)
+        )[0];
+      endIndex = nextNestedHeading
+        ? containerElements.indexOf(nextNestedHeading.headingNode)
+        : containerElements.length;
+      startIndex = headingIndex + 1;
+      regionNodes = containerElements
+        .slice(startIndex, endIndex)
+        .filter((node) => node.localName !== "sectPr");
+    } else {
+      startIndex = isTableAnchor
+        ? current.bodyIndex
+        : current.bodyIndex + 1;
+      endIndex = next ? next.bodyIndex : bodyElements.length;
+      regionNodes = bodyElements
+        .slice(startIndex, endIndex)
+        .filter((node) => node.localName !== "sectPr");
+    }
     const field = normalizeCandidateField(current.section.candidateDataField);
     const shouldRenderField = field && !renderedFields.has(field);
     const rows = shouldRenderField && hasCandidateData(candidate, field)
@@ -1696,6 +1790,8 @@ export const renderDynamicCustomTemplate = async (
       sectionHeadings: current.section.headings || [],
       sectionLabels: current.section.labels || [],
       anchor: anchorNode,
+      container,
+      sharedContainer: Boolean(current.sharedContainer),
       source: current.source,
       bodyIndex: current.bodyIndex,
       startIndex,
@@ -1830,6 +1926,7 @@ export const renderDynamicCustomTemplate = async (
   for (const replacement of replacements.reverse()) {
     const {
       anchor,
+      container,
       regionNodes,
       rows,
       field,
@@ -1892,16 +1989,17 @@ export const renderDynamicCustomTemplate = async (
           achievementFallbackPrototype,
           headingParagraphs,
           headingTerms,
-          achievementDiagnostics
+          achievementDiagnostics,
+          container
         );
       } else {
         for (const node of regionNodes) {
           if (
             node !== table &&
-            node.parentNode === body &&
+            node.parentNode === container &&
             (node.localName !== "p" || !hasSectionProperties(node))
           ) {
-            body.removeChild(node);
+            container.removeChild(node);
           }
         }
       }
@@ -1929,7 +2027,8 @@ export const renderDynamicCustomTemplate = async (
         rows,
         generated,
         candidate,
-        sectionLabels
+        sectionLabels,
+        container
       );
     } else {
       renderParagraphRegion(
@@ -1944,7 +2043,8 @@ export const renderDynamicCustomTemplate = async (
         achievementFallbackPrototype,
         headingParagraphs,
         headingTerms,
-        achievementDiagnostics
+        achievementDiagnostics,
+        container
       );
     }
 
@@ -1967,9 +2067,9 @@ export const renderDynamicCustomTemplate = async (
           type: node.localName,
           containsYearLikeText: hasYearLikeText(node),
           action:
-            node === table && node.parentNode === body
+            node === table && node.parentNode === container
               ? "table content replaced"
-              : node.parentNode !== body
+              : node.parentNode !== container
                 ? "removed"
                 : node.localName === "p" && hasSectionProperties(node)
                   ? "preserved section-properties paragraph"
