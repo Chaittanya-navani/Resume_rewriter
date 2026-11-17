@@ -1,9 +1,8 @@
 import { PromptTemplate } from "@langchain/core/prompts";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOpenAI } from "@langchain/openai";
-import { traceable } from "langsmith/traceable";
 
-const SYSTEM_PROMPT = `
+export const RESUME_PARSING_PROMPT = `
 You are a professional resume parser with expertise in technical recruitment. 
 Extract and improve wording conservatively, using only information explicitly
 present in the candidate's original resume. Do not invent, infer, exaggerate,
@@ -44,17 +43,28 @@ or materially expand any candidate information.
 - Do not convert responsibilities into achievements or add metrics.
 
 Contact Information:
-- Extract email, phone, location, and LinkedIn only when explicitly present
-  in the resume. Do not infer or invent missing contact details.
-- Use an empty string for any contact field that is not present.
+- Extract the full name and professional headline/designation only when
+  explicitly stated in the resume's own content. Never return template-like
+  placeholders such as "YOUR NAME" or "YOUR FULL NAME" as the candidate's name.
+- Keep professionalTitle separate from employment titles in
+  workExperience[].role. Never derive it from a job role.
+- Extract email, phone, location, LinkedIn, website, portfolio, and GitHub only
+  when explicitly present. Keep these fields distinct: do not classify a
+  LinkedIn or GitHub URL as a website or portfolio, and do not infer a
+  portfolio from a generic website URL.
+- Use an empty string for any identity or contact field not present.
 
 Return structured JSON following this schema:
 {{
-  "name": "string",
+  "fullName": "string",
+  "professionalTitle": "string",
   "email": "string",
   "phone": "string",
   "location": "string",
   "linkedIn": "string",
+  "website": "string",
+  "portfolio": "string",
+  "github": "string",
   "professionalSummary": ["string"],
   "technicalSkills": {{ "category": ["skill1", "skill2"] }},
   "workExperience": [
@@ -97,6 +107,198 @@ markdown code fences, explanatory text, or a quoted/escaped JSON string.
 For information not present in the resume, use an empty string, array, or
 object as appropriate to the schema. Preserve factual accuracy over rewriting.
 `;
+
+const CANDIDATE_IDENTITY_OBJECT_KEYS = [
+  "contact",
+  "contactInfo",
+  "contactDetails",
+  "contactInformation",
+  "personalInfo",
+  "personalInformation",
+];
+const CANDIDATE_NAME_KEYS = [
+  "fullName",
+  "full_name",
+  "candidateFullName",
+  "candidateName",
+  "name",
+];
+const isNamePlaceholder = (value) =>
+  /^(?:your\s+)?(?:(?:full|candidate)\s+)?name$/i.test(value.trim());
+
+const NAME_TOKEN = String.raw`[\p{L}\p{M}][\p{L}\p{M}'’.-]*`;
+const CANDIDATE_NAME = new RegExp(
+  `^${NAME_TOKEN}(?:\\s+${NAME_TOKEN}){0,4}$`,
+  "u"
+);
+const MULTIWORD_CANDIDATE_NAME = new RegExp(
+  `^${NAME_TOKEN}(?:\\s+${NAME_TOKEN}){1,4}$`,
+  "u"
+);
+const NON_NAME_RESUME_TERMS =
+  /\b(?:resume|curriculum|vitae|cv|profile|summary|objective|experience|employment|education|academic|skills?|projects?|certifications?|licenses?|achievements?|awards?|references|contact|manager|intern|director|engineer|developer|analyst|designer|consultant|specialist|assistant|coordinator|executive|officer|technician|teacher|nurse|doctor|professor|accountant|architect|recruiter|marketing|administrative|operations|software|data|sales|finance|human\s+resources|chief|supervisor|incorporated|inc|limited|ltd|llc|llp|plc|corporation|corp|company|co|group|holdings|partners|solutions|technologies|technology|systems|services|enterprises|university|college|school|hospital|clinic|bank|agency|foundation|institute|laboratories|laboratory|labs|studio|consulting|industries|global)\b/i;
+const NON_NAME_CONTACT_CONTENT =
+  /[@\d]|(?:https?:\/\/|www\.)|(?:\+?\d[\d ().-]{6,}\d)/i;
+
+const isPlausibleCandidateName = (value, { requireMultipleWords = false } = {}) => {
+  const name = String(value || "").replace(/\s+/g, " ").trim();
+  const pattern = requireMultipleWords
+    ? MULTIWORD_CANDIDATE_NAME
+    : CANDIDATE_NAME;
+  return Boolean(
+    name &&
+      pattern.test(name) &&
+      !isNamePlaceholder(name) &&
+      !NON_NAME_RESUME_TERMS.test(name) &&
+      !NON_NAME_CONTACT_CONTENT.test(name)
+  );
+};
+
+const getCandidateFullName = (candidate) => {
+  const sources = [
+    candidate,
+    ...CANDIDATE_IDENTITY_OBJECT_KEYS.map((key) => candidate?.[key]).filter(
+      (value) => value && typeof value === "object" && !Array.isArray(value)
+    ),
+  ];
+  for (const source of sources) {
+    for (const key of CANDIDATE_NAME_KEYS) {
+      const value = source[key];
+      if (
+        typeof value === "string" &&
+        isPlausibleCandidateName(value)
+      ) {
+        return value.replace(/\s+/g, " ").trim();
+      }
+    }
+  }
+  return "";
+};
+
+const getNameFragment = (line) => {
+  if (!line) return "";
+  const fragment = line
+    .split(/\s+(?:\||•|·|–|—|-)\s+/)[0]
+    .replace(/^(?:name|candidate name)\s*[:：-]\s*/i, "")
+    .trim();
+  return isPlausibleCandidateName(fragment) ? fragment : "";
+};
+
+const hasResumeNameCapitalization = (name) =>
+  name
+    .split(/\s+/)
+    .every((token) => token[0] === token[0].toLocaleUpperCase());
+
+const collectAdjacentNameFragments = (lines, startIndex, initialFragment = "") => {
+  const fragments = initialFragment ? [initialFragment] : [];
+  let index = startIndex;
+  while (index < lines.length && fragments.length < 4) {
+    const line = lines[index];
+    if (!line) break;
+    const fragment = getNameFragment(line);
+    if (!fragment) break;
+    fragments.push(fragment);
+    if (fragments.join(" ").split(/\s+/).length > 5) break;
+    index += 1;
+  }
+  return fragments.join(" ");
+};
+
+export const extractCandidateNameFromResumeText = (resumeText) => {
+  const lines = String(resumeText || "")
+    .replace(/\uFEFF/g, "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .slice(0, 12);
+
+  for (let index = 0; index < Math.min(lines.length, 8); index += 1) {
+    const line = lines[index];
+    if (!line) continue;
+    const match = line.match(
+      /^(?:candidate\s+)?(?:full\s+)?name\s*[:：-]\s*(.*)$/i
+    );
+    if (!match) continue;
+
+    const inlineName = getNameFragment(match[1]);
+    if (
+      isPlausibleCandidateName(inlineName, { requireMultipleWords: true })
+    ) {
+      return inlineName;
+    }
+    const labeledName = collectAdjacentNameFragments(
+      lines,
+      index + 1,
+      inlineName
+    );
+    if (
+      isPlausibleCandidateName(labeledName, { requireMultipleWords: true })
+    ) {
+      return labeledName;
+    }
+  }
+
+  let firstContentIndex = 0;
+  while (
+    firstContentIndex < lines.length &&
+    (!lines[firstContentIndex] ||
+      /^(?:resume|curriculum vitae|cv)$/i.test(lines[firstContentIndex]))
+  ) {
+    firstContentIndex += 1;
+  }
+  if (firstContentIndex >= Math.min(lines.length, 8)) return "";
+
+  const firstFragment = getNameFragment(lines[firstContentIndex]);
+  if (!firstFragment) return "";
+  const firstFragmentWords = firstFragment.split(/\s+/).length;
+  const topLineName =
+    firstFragmentWords > 1
+      ? firstFragment
+      : collectAdjacentNameFragments(lines, firstContentIndex + 1, firstFragment);
+  if (
+    !isPlausibleCandidateName(topLineName, { requireMultipleWords: true }) ||
+    !hasResumeNameCapitalization(topLineName)
+  ) {
+    return "";
+  }
+  return topLineName;
+};
+
+export const normalizeCandidateIdentity = (candidate, resumeText = "") => {
+  const fullName =
+    getCandidateFullName(candidate) ||
+    extractCandidateNameFromResumeText(resumeText);
+  const professionalTitle =
+    typeof candidate?.professionalTitle === "string"
+      ? candidate.professionalTitle.trim()
+      : typeof candidate?.headline === "string"
+        ? candidate.headline.trim()
+        : "";
+
+  return {
+    ...candidate,
+    fullName,
+    name: fullName,
+    professionalTitle,
+    email: typeof candidate?.email === "string" ? candidate.email.trim() : "",
+    phone: typeof candidate?.phone === "string" ? candidate.phone.trim() : "",
+    location:
+      typeof candidate?.location === "string"
+        ? candidate.location.trim()
+        : "",
+    linkedIn:
+      typeof candidate?.linkedIn === "string"
+        ? candidate.linkedIn.trim()
+        : "",
+    website:
+      typeof candidate?.website === "string" ? candidate.website.trim() : "",
+    portfolio:
+      typeof candidate?.portfolio === "string"
+        ? candidate.portfolio.trim()
+        : "",
+    github:
+      typeof candidate?.github === "string" ? candidate.github.trim() : "",
+  };
+};
 
 const getResponseText = (response) => {
   const content =
@@ -151,7 +353,7 @@ const parseModelResponse = (response) => {
   throw new Error("Resume model response contains too many nested JSON strings");
 };
 
-export const getStructureData = traceable(async (extractedText, model) => {
+export const getStructureData = async (extractedText, model) => {
   try {
     let llm;
     if (model === "chatgpt") {
@@ -184,7 +386,7 @@ export const getStructureData = traceable(async (extractedText, model) => {
       );
     }
 
-    const promptTemplate = PromptTemplate.fromTemplate(`${SYSTEM_PROMPT} 
+    const promptTemplate = PromptTemplate.fromTemplate(`${RESUME_PARSING_PROMPT}
       Resume Content:
       {extractedText}
     `);
@@ -207,9 +409,12 @@ export const getStructureData = traceable(async (extractedText, model) => {
           : typeof response?.content
       }`
     );
-    return parseModelResponse(response);
+    return normalizeCandidateIdentity(
+      parseModelResponse(response),
+      extractedText
+    );
   } catch (error) {
     console.error("LLM Processing Error:", error?.name || "Error");
     throw error;
   }
-});
+};

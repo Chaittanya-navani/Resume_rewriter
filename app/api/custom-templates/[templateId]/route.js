@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import jwt from "jsonwebtoken";
-import { getCustomTemplateFile } from "@/lib/customTemplateStorage";
+import {
+  deleteCustomTemplate,
+  getCustomTemplateFile,
+} from "@/lib/customTemplateStorage";
 import { CUSTOM_TEMPLATE_FILE_TYPES } from "@/lib/customTemplateFileTypes";
 
 export const runtime = "nodejs";
@@ -66,6 +69,50 @@ export const GET = async (request, { params }) => {
     console.error("Unable to retrieve custom template:", error);
     return NextResponse.json(
       { error: "Unable to retrieve custom template due to a storage error" },
+      { status: 500 }
+    );
+  }
+};
+
+export const DELETE = async (request, { params }) => {
+  const authenticationError = authenticateRequest(request);
+  if (authenticationError) {
+    return NextResponse.json({ error: authenticationError }, { status: 401 });
+  }
+
+  const { templateId } = await params;
+  if (!UUID_PATTERN.test(templateId)) {
+    return NextResponse.json(
+      { error: "Invalid custom template ID" },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const template = await deleteCustomTemplate(templateId);
+    if (!template) {
+      return NextResponse.json(
+        { error: "Custom template not found" },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json({
+      message: "Custom template deleted successfully",
+      template: { id: template.id, name: template.name },
+    });
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return NextResponse.json(
+        {
+          error: "Saved custom template file is missing; template was not deleted",
+        },
+        { status: 404 }
+      );
+    }
+    console.error("Unable to delete custom template:", error);
+    return NextResponse.json(
+      { error: "Unable to delete custom template due to a storage error" },
       { status: 500 }
     );
   }

@@ -16,12 +16,14 @@ import {
   AlertCircle,
   Eye,
   X,
+  Trash2,
 } from "lucide-react";
 import {
   CUSTOM_TEMPLATE_FILE_TYPES,
   getCustomTemplateFileType,
   getCustomTemplateFileTypeFromExtension,
 } from "@/lib/customTemplateFileTypes";
+import { removeCustomTemplateFromSelection } from "@/lib/customTemplateSelection";
 
 export default function RewriteComponent() {
   const [file, setFile] = useState(null);
@@ -32,6 +34,8 @@ export default function RewriteComponent() {
   const [newTemplateName, setNewTemplateName] = useState("");
   const [newTemplateFile, setNewTemplateFile] = useState(null);
   const [uploadingTemplate, setUploadingTemplate] = useState(false);
+  const [deletingCustomTemplateId, setDeletingCustomTemplateId] = useState("");
+  const deletingCustomTemplateRef = useRef(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState("");
@@ -222,6 +226,66 @@ export default function RewriteComponent() {
 
     setError(null);
     setNewTemplateFile(selectedFile);
+  };
+
+  const handleDeleteCustomTemplate = async (template) => {
+    if (deletingCustomTemplateRef.current) return;
+
+    const confirmed = window.confirm(
+      `Are you sure you want to delete the custom template '${template.name}'? This action cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    deletingCustomTemplateRef.current = true;
+    setDeletingCustomTemplateId(template.id);
+    setError(null);
+    try {
+      const token = localStorage.getItem("token");
+      const response = await fetch(
+        `/api/custom-templates/${encodeURIComponent(template.id)}`,
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+      const result = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(result?.error || "Unable to delete custom template");
+      }
+      if (result?.template?.id !== template.id) {
+        throw new Error("Custom template deletion response is invalid");
+      }
+
+      const nextSelection = removeCustomTemplateFromSelection(
+        customTemplates,
+        template.id,
+        selectedCustomTemplateId
+      );
+      setCustomTemplates((currentTemplates) =>
+        removeCustomTemplateFromSelection(
+          currentTemplates,
+          template.id,
+          selectedCustomTemplateId
+        ).templates
+      );
+      if (nextSelection.resetToDefault) {
+        setSelectedCustomTemplateId(nextSelection.selectedTemplateId);
+        setTemplateOption("1");
+        setPreviewOpen(false);
+        setPdfPreviewUrl("");
+      }
+      toast.success(`Custom template '${template.name}' deleted.`);
+    } catch (deleteError) {
+      const message =
+        deleteError.message || "Unable to delete custom template";
+      setError(message);
+      toast.error(message);
+    } finally {
+      deletingCustomTemplateRef.current = false;
+      setDeletingCustomTemplateId("");
+    }
   };
 
   const handleUploadTemplate = async () => {
@@ -552,6 +616,7 @@ export default function RewriteComponent() {
               </Label>
               <RadioGroup
                 value={templateOption}
+                disabled={Boolean(deletingCustomTemplateId)}
                 onValueChange={(value) => {
                   setTemplateOption(value);
                   setError(null);
@@ -606,7 +671,11 @@ export default function RewriteComponent() {
                     onChange={(event) =>
                       setSelectedCustomTemplateId(event.target.value)
                     }
-                    disabled={loadingTemplates || !customTemplates.length}
+                    disabled={
+                      loadingTemplates ||
+                      !customTemplates.length ||
+                      Boolean(deletingCustomTemplateId)
+                    }
                     className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-800 disabled:bg-gray-100"
                   >
                     <option value="">
@@ -630,6 +699,38 @@ export default function RewriteComponent() {
                     <p className="text-sm text-gray-500">
                       Loading saved templates...
                     </p>
+                  )}
+                  {customTemplates.length > 0 && (
+                    <ul
+                      aria-label="Manage saved custom templates"
+                      className="max-h-56 space-y-2 overflow-y-auto"
+                    >
+                      {customTemplates.map((template) => (
+                        <li
+                          key={template.id}
+                          className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2"
+                        >
+                          <span className="min-w-0 break-words text-sm text-gray-700">
+                            {template.name}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            aria-label={`Delete custom template ${template.name}`}
+                            title={`Delete ${template.name}`}
+                            disabled={Boolean(deletingCustomTemplateId)}
+                            onClick={() =>
+                              handleDeleteCustomTemplate(template)
+                            }
+                            className="shrink-0 text-red-600 hover:bg-red-50 hover:text-red-700"
+                          >
+                            {deletingCustomTemplateId === template.id
+                              ? "Deleting..."
+                              : <Trash2 size={16} aria-hidden="true" />}
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </div>
 

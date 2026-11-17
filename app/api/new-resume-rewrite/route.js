@@ -4,12 +4,17 @@ import { headers } from "next/headers";
 import { DocxLoader } from "@langchain/community/document_loaders/fs/docx";
 import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
 import { getStructureData } from "./getStructureData";
+import { extractCandidateProfileImage } from "./extractCandidateProfileImage";
 import { extractCustomTemplateStructure } from "./extractCustomTemplateStructure";
 import { analyzeCustomTemplate } from "./analyzeCustomTemplate";
 import { readCustomTemplateDocumentStructure } from "./readCustomTemplateDocumentStructure";
 import { mapCustomTemplateSections } from "./mapCustomTemplateSections";
 import { renderDynamicCustomTemplate } from "./renderDynamicCustomTemplate";
 import { prepareCustomTemplateForTransformation } from "./prepareCustomTemplateForTransformation";
+import {
+  summarizeCandidateStructure,
+  summarizeTemplateMapping,
+} from "./customTemplateDiagnostics.js";
 import { getCustomTemplateFileType } from "@/lib/customTemplateFileTypes";
 import { generateDocx as generateTemplate1 } from "@/templates/template1";
 import { generateDocx as generateTemplate2 } from "@/templates/template2";
@@ -62,6 +67,11 @@ const processDocument = async (file) => {
   }
   const docs = await loader.load();
   const extractedText = docs.map((doc) => doc.pageContent).join("\n");
+  console.log("[Resume parsing] Document extraction diagnostics:", {
+    sourceMimeType: file.type || "unknown",
+    characterCount: extractedText.length,
+    lineCount: extractedText.split(/\r?\n/).length,
+  });
   if (!extractedText || extractedText.trim().length < 500) {
     throw new Error("Document content too short or empty");
   }
@@ -144,12 +154,13 @@ export const POST = async (req) => {
         sectionCount: documentStructure.sections.length,
       });
       console.log(
-        "Custom DOCX dynamic template mapping:",
-        JSON.stringify(customTemplateMapping, null, 2)
+        "[Custom DOCX] Redacted template mapping diagnostics:",
+        summarizeTemplateMapping(customTemplateAnalysis, customTemplateMapping)
       );
     }
 
     let extractedText;
+    let candidateProfileImage = null;
 
     const extractionStart = Date.now();
     try {
@@ -159,6 +170,26 @@ export const POST = async (req) => {
           throw new Error("Invalid file upload");
         }
         validateFile(file);
+        if (templateOption === "custom") {
+          try {
+            const candidatePhotoSource =
+              file.type === "application/pdf"
+                ? await prepareCustomTemplateForTransformation(file, "pdf")
+                : file;
+            candidateProfileImage =
+              await extractCandidateProfileImage(candidatePhotoSource);
+            console.log(
+              `[Custom DOCX] Candidate profile photo: ${
+                candidateProfileImage ? "identified" : "not identified"
+              }`
+            );
+          } catch (error) {
+            console.warn(
+              "[Custom DOCX] Candidate profile photo extraction failed; continuing without a photo:",
+              error.message
+            );
+          }
+        }
         // Process document
         extractedText = await processDocument(file);
       } else if (inputType === "text") {
@@ -185,7 +216,10 @@ export const POST = async (req) => {
     } finally {
       console.log(`AI processing took ${Date.now() - aiStart} ms`);
     }
-    console.log(result, "resule");
+    console.log(
+      "[Resume parsing] Redacted candidate structure diagnostics:",
+      summarizeCandidateStructure(result)
+    );
 
     // Generate document
     const docxStart = Date.now();
@@ -214,7 +248,8 @@ export const POST = async (req) => {
             customTemplate,
             result,
             customTemplateAnalysis,
-            customTemplateMapping
+            customTemplateMapping,
+            { candidateProfileImage }
           );
           break;
         default:
@@ -223,7 +258,9 @@ export const POST = async (req) => {
     } finally {
       console.log(`DOCX generation took ${Date.now() - docxStart} ms`);
     }
-   console.log(docBuffer, "docBuffer");
+    console.log("[Custom DOCX] Generated document diagnostics:", {
+      byteLength: docBuffer.length,
+    });
     // Prepare response
     const fileName = `${result?.name}_resume.docx`;
     return new NextResponse(
@@ -242,8 +279,7 @@ export const POST = async (req) => {
     );
   } catch (error) {
     console.error("API Error:", {
-      error: error.message,
-      stack: error.stack,
+      errorName: error?.name || "Error",
       timestamp: new Date().toISOString(),
     });
     return NextResponse.json(
