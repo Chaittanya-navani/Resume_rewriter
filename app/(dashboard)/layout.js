@@ -60,10 +60,10 @@ export default function DashboardLayout({ children }) {
   };
 
   return (
-    <div className="flex min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
-      <div className="hidden border-r bg-white/80 backdrop-blur-md w-64 shadow-sm lg:block">
-        <div className="flex h-full flex-col">
-          <div className="flex h-16 items-center px-4 py-6">
+    <div className="flex h-dvh min-h-0 overflow-hidden bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
+      <div className="hidden h-dvh w-64 shrink-0 overflow-hidden border-r bg-white/80 shadow-sm backdrop-blur-md lg:block">
+        <div className="flex h-full min-h-0 flex-col overflow-hidden">
+          <div className="flex h-16 shrink-0 items-center px-4 py-6">
             <Link href="/dashboard" className="flex items-center gap-2">
               <div className="relative h-10 w-10">
                 <Image
@@ -79,7 +79,7 @@ export default function DashboardLayout({ children }) {
             </Link>
           </div>
 
-          <div className="flex-1 overflow-auto py-4">
+          <div className="min-h-0 flex-1 overflow-hidden py-4">
             <nav className="grid gap-1 px-2">
               {navItems.map((item) => (
                 <Link
@@ -104,7 +104,7 @@ export default function DashboardLayout({ children }) {
             </nav>
           </div>
 
-          <div className="border-t p-4">
+          <div className="mt-auto shrink-0 border-t p-4">
             <Button
               size="sm"
               variant="default"
@@ -117,7 +117,9 @@ export default function DashboardLayout({ children }) {
         </div>
       </div>
 
-      <main className="flex-1 overflow-auto p-4 md:p-6 lg:p-8">{children}</main>
+      <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4 md:p-6 lg:p-8">
+        {children}
+      </main>
     </div>
   );
 }

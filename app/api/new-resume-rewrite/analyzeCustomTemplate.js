@@ -1,6 +1,7 @@
 import { PromptTemplate } from "@langchain/core/prompts";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOpenAI } from "@langchain/openai";
+import { TemplateProcessingError } from "./customTemplateFallback";
 
 const TEMPLATE_ANALYSIS_PROMPT = `
 Analyze the following resume template HTML for its structure only.
@@ -130,5 +131,34 @@ export const analyzeCustomTemplate = async (templateHtml, model) => {
   );
   const prompt = await promptTemplate.formatPromptValue({ templateHtml });
   const response = await llm.invoke(prompt);
-  return parseModelResponse(response);
+  let analysis;
+  try {
+    analysis = parseModelResponse(response);
+  } catch (error) {
+    throw new TemplateProcessingError(
+      "template_analysis",
+      "template_analysis_invalid_output",
+      error
+    );
+  }
+  if (
+    !Array.isArray(analysis.sections) ||
+    analysis.sections.length === 0 ||
+    analysis.sections.some(
+      (section) =>
+        !section ||
+        typeof section !== "object" ||
+        !(
+          typeof section.name === "string" ||
+          (Array.isArray(section.headings) &&
+            section.headings.some((heading) => typeof heading === "string"))
+        )
+    )
+  ) {
+    throw new TemplateProcessingError(
+      "template_analysis",
+      "template_analysis_invalid_output"
+    );
+  }
+  return analysis;
 };

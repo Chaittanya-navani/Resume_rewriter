@@ -1471,7 +1471,8 @@ test("preserves the alpha mask in the stored maroon template fixture", async (t)
   );
   let templateFile;
   try {
-    const templates = JSON.parse(await readFile(metadataUrl, "utf8"));
+    const metadata = JSON.parse(await readFile(metadataUrl, "utf8"));
+    const templates = Array.isArray(metadata) ? metadata : metadata.templates;
     const templateMetadata = templates.find(
       ({ originalFileName }) =>
         originalFileName === "Resume_4_Maroon_Sections.docx"

@@ -58,6 +58,15 @@ The conversion adapter uses `python` on Windows and `python3` on other
 platforms. Set `PDF_TO_DOCX_PYTHON` if the Python executable with `pdf2docx`
 installed is not the default one.
 
+### Initial Default Resume Template
+
+The initial DOCX is read from `assets/default-template/Resume_Template.docx`.
+Set `INITIAL_DEFAULT_TEMPLATE_FILENAME` to configure another DOCX filename in
+that same directory. Keep the asset outside `public`; it is read only by the
+server during custom-template initialization. On startup, the application
+registers the seed once and makes it the default only when no valid default is
+already configured.
+
 ### Troubleshooting Installation Issues
 
 If you encounter dependency resolution errors during installation, try these alternatives:

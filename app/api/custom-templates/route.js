@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import jwt from "jsonwebtoken";
 import PizZip from "pizzip";
 import {
-  listCustomTemplates,
+  getCustomTemplateCatalog,
+  initializeDefaultCustomTemplate,
   saveCustomTemplate,
 } from "@/lib/customTemplateStorage";
 import {
@@ -36,8 +37,15 @@ export const GET = async (request) => {
   }
 
   try {
-    const templates = await listCustomTemplates();
-    return NextResponse.json({ templates });
+    await initializeDefaultCustomTemplate();
+    const catalog = await getCustomTemplateCatalog();
+    return NextResponse.json({
+      ...catalog,
+      templates: catalog.templates.map((template) => ({
+        ...template,
+        isDefault: template.id === catalog.defaultTemplateId,
+      })),
+    });
   } catch (error) {
     console.error("Unable to list custom templates:", error);
     return NextResponse.json(

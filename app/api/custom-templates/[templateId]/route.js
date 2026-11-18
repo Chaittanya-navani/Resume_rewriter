@@ -102,6 +102,9 @@ export const DELETE = async (request, { params }) => {
       template: { id: template.id, name: template.name },
     });
   } catch (error) {
+    if (error.code === "DEFAULT_TEMPLATE_CANNOT_DELETE") {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
     if (error.code === "ENOENT") {
       return NextResponse.json(
         {

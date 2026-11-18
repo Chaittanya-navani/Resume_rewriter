@@ -36,11 +36,13 @@ export default function RewriteComponent() {
   const [file, setFile] = useState(null);
   const [customTemplates, setCustomTemplates] = useState([]);
   const [selectedCustomTemplateId, setSelectedCustomTemplateId] = useState("");
-  const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [defaultTemplateId, setDefaultTemplateId] = useState(null);
+  const [loadingTemplates, setLoadingTemplates] = useState(true);
   const [showTemplateUpload, setShowTemplateUpload] = useState(false);
   const [newTemplateName, setNewTemplateName] = useState("");
   const [newTemplateFile, setNewTemplateFile] = useState(null);
   const [uploadingTemplate, setUploadingTemplate] = useState(false);
+  const [settingDefaultTemplateId, setSettingDefaultTemplateId] = useState("");
   const [deletingCustomTemplateId, setDeletingCustomTemplateId] = useState("");
   const deletingCustomTemplateRef = useRef(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -102,11 +104,18 @@ export default function RewriteComponent() {
       if (!response.ok) {
         throw new Error(result.error || "Unable to load saved templates");
       }
-      if (!Array.isArray(result.templates)) {
+      if (
+        !Array.isArray(result.templates) ||
+        !(
+          result.defaultTemplateId === null ||
+          typeof result.defaultTemplateId === "string"
+        )
+      ) {
         throw new Error("Saved templates response is invalid");
       }
 
       setCustomTemplates(result.templates);
+      setDefaultTemplateId(result.defaultTemplateId);
       setSelectedCustomTemplateId((currentTemplateId) => {
         const templateId = preferredTemplateId || currentTemplateId;
         return result.templates.some(({ id }) => id === templateId)
@@ -123,10 +132,8 @@ export default function RewriteComponent() {
   }, []);
 
   useEffect(() => {
-    if (templateOption === "custom") {
-      loadCustomTemplates();
-    }
-  }, [templateOption, loadCustomTemplates]);
+    loadCustomTemplates();
+  }, [loadCustomTemplates]);
 
   useEffect(() => {
     if (!previewOpen || !selectedCustomTemplateId) return undefined;
@@ -279,6 +286,13 @@ export default function RewriteComponent() {
   };
 
   const handleDeleteCustomTemplate = async (template) => {
+    if (template.id === defaultTemplateId) {
+      const message =
+        "Set another custom template as the default before deleting this one.";
+      setError(message);
+      toast.error(message);
+      return;
+    }
     if (deletingCustomTemplateRef.current) return;
 
     const confirmed = window.confirm(
@@ -338,6 +352,50 @@ export default function RewriteComponent() {
     }
   };
 
+  const handleSetDefaultTemplate = async (template) => {
+    if (template.id === defaultTemplateId || settingDefaultTemplateId) return;
+
+    setSettingDefaultTemplateId(template.id);
+    setError(null);
+    try {
+      const token = localStorage.getItem("token");
+      const response = await fetch("/api/custom-templates/default", {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ templateId: template.id }),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(result?.error || "Unable to set the default template");
+      }
+      if (
+        result?.defaultTemplateId !== template.id ||
+        result?.template?.id !== template.id
+      ) {
+        throw new Error("Default template update response is invalid");
+      }
+
+      setDefaultTemplateId(template.id);
+      setCustomTemplates((currentTemplates) =>
+        currentTemplates.map((currentTemplate) => ({
+          ...currentTemplate,
+          isDefault: currentTemplate.id === template.id,
+        }))
+      );
+      toast.success(`'${template.name}' is now the default template.`);
+    } catch (defaultError) {
+      const message =
+        defaultError.message || "Unable to set the default template";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setSettingDefaultTemplateId("");
+    }
+  };
+
   const handleUploadTemplate = async () => {
     if (!newTemplateName.trim()) {
       setError("Please enter a name for your template.");
@@ -390,6 +448,13 @@ export default function RewriteComponent() {
     event.preventDefault();
     setError(null);
 
+    if (!defaultTemplateId) {
+      setError(
+        "Set a default custom template before transforming a resume. Choose Custom Template to upload and designate one."
+      );
+      return;
+    }
+
     if (templateOption === "custom" && !selectedCustomTemplateId) {
       setError("Please select a saved template or upload a new one.");
       return;
@@ -421,36 +486,7 @@ export default function RewriteComponent() {
 
     try {
       if (templateOption === "custom") {
-        const selectedTemplate = customTemplates.find(
-          ({ id }) => id === selectedCustomTemplateId
-        );
-        const templateResponse = await fetch(
-          `/api/custom-templates/${encodeURIComponent(
-            selectedCustomTemplateId
-          )}`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          }
-        );
-        const templateResult = templateResponse.ok
-          ? null
-          : await templateResponse.json();
-        if (!templateResponse.ok) {
-          throw new Error(
-            templateResult?.error || "Unable to download selected template"
-          );
-        }
-        const templateBlob = await templateResponse.blob();
-        if (!templateBlob.size) {
-          throw new Error("Selected template file is empty");
-        }
-        formData.append(
-          "customTemplate",
-          templateBlob,
-          selectedTemplate?.originalFileName || "custom-template.docx"
-        );
+        formData.append("customTemplateId", selectedCustomTemplateId);
       }
 
       const response = await fetch("/api/new-resume-rewrite", {
@@ -462,13 +498,26 @@ export default function RewriteComponent() {
       });
 
       if (!response.ok) {
-        throw new Error("Failed to process your resume.");
+        const errorResult = await response.json().catch(() => null);
+        throw new Error(
+          errorResult?.error || "Failed to process your resume."
+        );
       }
 
-      const generatedResume = createGeneratedResume(await response.json());
+      const responseResult = await response.json();
+      const generatedResume = {
+        ...createGeneratedResume(responseResult),
+        fallbackUsed: responseResult.fallbackUsed === true,
+        requestedTemplate: responseResult.requestedTemplate || null,
+        usedTemplate: responseResult.usedTemplate || null,
+      };
       setGeneratedResume(generatedResume);
       setShowResultPreview(true);
-      toast.success("Your rewritten resume is ready to preview.");
+      toast.success(
+        generatedResume.fallbackUsed
+          ? `The selected template could not be processed. Your resume is ready using the default template: ${generatedResume.usedTemplate?.name || "Default template"}.`
+          : "Your rewritten resume is ready to preview."
+      );
     } catch (error) {
       console.error("Error:", error);
       setError(
@@ -501,8 +550,8 @@ export default function RewriteComponent() {
 
   if (showResultPreview && generatedResume) {
     return (
-      <section className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xl">
-        <header className="flex flex-col gap-4 border-b border-gray-200 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <section className="mx-auto flex h-[calc(100dvh-2rem)] min-h-0 w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xl md:h-[calc(100dvh-3rem)] lg:h-[calc(100dvh-4rem)]">
+        <header className="flex shrink-0 flex-col gap-4 border-b border-gray-200 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex items-start gap-3">
             <CheckCircle
               aria-hidden="true"
@@ -515,6 +564,19 @@ export default function RewriteComponent() {
               <p className="mt-1 break-all text-sm text-gray-500">
                 Previewing {generatedResume.fileName}
               </p>
+              {generatedResume.fallbackUsed && (
+                <p
+                  role="status"
+                  className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800"
+                >
+                  Your selected template couldn&apos;t be processed. This resume
+                  was generated using the default template:{" "}
+                  <strong>
+                    {generatedResume.usedTemplate?.name || "Default template"}
+                  </strong>
+                  .
+                </p>
+              )}
             </div>
           </div>
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
@@ -538,7 +600,7 @@ export default function RewriteComponent() {
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-auto bg-gray-100 p-3 sm:p-6">
+        <div className="min-h-0 flex-1 overflow-x-auto overflow-y-auto overscroll-contain bg-gray-100 p-3 sm:p-6">
           {resultPreviewLoading && (
             <p role="status" className="py-8 text-center text-sm text-gray-600">
               Preparing resume preview...
@@ -562,12 +624,12 @@ export default function RewriteComponent() {
   }
 
   return (
-    <div className="flex flex-col items-center justify-center">
+    <div className="flex w-full flex-col items-center justify-center">
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5 }}
-        className="bg-white shadow-xl rounded-3xl p-6 md:p-8 w-full max-w-2xl border border-indigo-100"
+        className="bg-white shadow-xl rounded-3xl p-6 md:p-8 w-full max-w-6xl border border-indigo-100 lg:w-[84%]"
       >
         <div className="text-center mb-8">
           <h2 className="text-3xl md:text-4xl font-bold text-indigo-700 mb-2">
@@ -678,6 +740,16 @@ export default function RewriteComponent() {
             <div className="flex items-center gap-2 text-red-500 text-sm p-3 bg-red-50 rounded-lg border border-red-200">
               <AlertCircle size={16} />
               <span>{error}</span>
+            </div>
+          )}
+
+          {!loadingTemplates && !defaultTemplateId && (
+            <div
+              role="alert"
+              className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"
+            >
+              No default custom template is configured. Choose Custom Template,
+              then set a saved template as default before transforming a resume.
             </div>
           )}
 
@@ -810,31 +882,68 @@ export default function RewriteComponent() {
                       aria-label="Manage saved custom templates"
                       className="max-h-56 space-y-2 overflow-y-auto"
                     >
-                      {customTemplates.map((template) => (
-                        <li
-                          key={template.id}
-                          className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2"
-                        >
-                          <span className="min-w-0 break-words text-sm text-gray-700">
-                            {template.name}
-                          </span>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            aria-label={`Delete custom template ${template.name}`}
-                            title={`Delete ${template.name}`}
-                            disabled={Boolean(deletingCustomTemplateId)}
-                            onClick={() =>
-                              handleDeleteCustomTemplate(template)
-                            }
-                            className="shrink-0 text-red-600 hover:bg-red-50 hover:text-red-700"
+                      {customTemplates.map((template) => {
+                        const isDefault = template.id === defaultTemplateId;
+                        return (
+                          <li
+                            key={template.id}
+                            className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
                           >
-                            {deletingCustomTemplateId === template.id
-                              ? "Deleting..."
-                              : <Trash2 size={16} aria-hidden="true" />}
-                          </Button>
-                        </li>
-                      ))}
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                              <span className="min-w-0 break-words text-sm text-gray-700">
+                                {template.name}
+                              </span>
+                              {isDefault && (
+                                <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-700">
+                                  Default
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 flex-wrap items-center gap-2">
+                              {!isDefault && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  disabled={
+                                    Boolean(settingDefaultTemplateId) ||
+                                    Boolean(deletingCustomTemplateId)
+                                  }
+                                  onClick={() =>
+                                    handleSetDefaultTemplate(template)
+                                  }
+                                  className="text-sm"
+                                >
+                                  {settingDefaultTemplateId === template.id
+                                    ? "Setting..."
+                                    : "Set as Default"}
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                variant="outline"
+                                aria-label={`Delete custom template ${template.name}`}
+                                title={
+                                  isDefault
+                                    ? "Set another template as default before deleting this one"
+                                    : `Delete ${template.name}`
+                                }
+                                disabled={
+                                  Boolean(deletingCustomTemplateId) ||
+                                  Boolean(settingDefaultTemplateId)
+                                }
+                                onClick={() =>
+                                  handleDeleteCustomTemplate(template)
+                                }
+                                className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                              >
+                                {deletingCustomTemplateId === template.id
+                                  ? "Deleting..."
+                                  : <Trash2 size={16} aria-hidden="true" />}
+                              </Button>
+                            </div>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>
@@ -921,7 +1030,7 @@ export default function RewriteComponent() {
 
             <Button
               type="submit"
-              disabled={loading}
+              disabled={loading || loadingTemplates || !defaultTemplateId}
               className={`w-full py-6 text-lg font-medium rounded-xl transition duration-300 ${
                 loading
                   ? "bg-indigo-400"
