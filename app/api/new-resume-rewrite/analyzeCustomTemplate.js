@@ -1,7 +1,7 @@
 import { PromptTemplate } from "@langchain/core/prompts";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOpenAI } from "@langchain/openai";
-import { TemplateProcessingError } from "./customTemplateFallback";
+import { TemplateProcessingError } from "./customTemplateFallback.js";
 
 const TEMPLATE_ANALYSIS_PROMPT = `
 Analyze the following resume template HTML for its structure only.
@@ -27,6 +27,17 @@ Return JSON with this shape:
 Resume template HTML:
 {templateHtml}
 `;
+
+export const MAX_TEMPLATE_ANALYSIS_HTML_CHARACTERS = 250_000;
+
+export const validateTemplateAnalysisHtmlSize = (templateHtml) => {
+  if (templateHtml.length > MAX_TEMPLATE_ANALYSIS_HTML_CHARACTERS) {
+    throw new TemplateProcessingError(
+      "template_analysis",
+      "template_analysis_input_too_large"
+    );
+  }
+};
 
 const getResponseText = (response) => {
   const content =
@@ -124,6 +135,7 @@ export const analyzeCustomTemplate = async (templateHtml, model) => {
     );
   }
 
+  validateTemplateAnalysisHtmlSize(templateHtml);
   const promptTemplate = PromptTemplate.fromTemplate(TEMPLATE_ANALYSIS_PROMPT);
 
   console.log(
