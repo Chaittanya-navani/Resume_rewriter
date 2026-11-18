@@ -1,14 +1,10 @@
 import { NextResponse } from "next/server";
-import { PdfReader } from "pdfreader";
-import { PromptTemplate } from "@langchain/core/prompts";
-import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
-import { JsonOutputParser } from "@langchain/core/output_parsers";
-import { RunnableSequence } from "@langchain/core/runnables";
 import jwt from "jsonwebtoken";
-import { headers } from "next/headers";
 
-export const POST = async (req, res) => {
-  const token = headers().get("Authorization");
+export const runtime = "nodejs";
+
+export const POST = async (req) => {
+  const token = req.headers.get("Authorization");
 
   if (!token) {
     return NextResponse.json({ error: "Please login" }, { status: 401 });
@@ -46,12 +42,13 @@ export const POST = async (req, res) => {
     // Convert Blob to Buffer
     const fileBuffer = Buffer.from(await file.arrayBuffer());
 
+    const { PdfReader } = await import("pdfreader");
+
     // Create an instance of PdfReader and wrap in a Promise to handle asynchronously
     const extractedText = await new Promise((resolve, reject) => {
       let text = "";
       const pdfReader = new PdfReader();
 
-      // Use `PdfReader` to parse the buffer
       pdfReader.parseBuffer(fileBuffer, (err, item) => {
         if (err) {
           console.error("Error in PDF reader:", err);
@@ -59,12 +56,10 @@ export const POST = async (req, res) => {
         }
 
         if (!item) {
-          // End of file
           return resolve(text);
         }
 
         if (item.text) {
-          // Concatenate the extracted text
           text += item.text + " ";
         }
       });
@@ -87,6 +82,18 @@ export const POST = async (req, res) => {
 
 const getStructureData = async (jobDescription, extractedText) => {
   try {
+    const [
+      { PromptTemplate },
+      { ChatGoogleGenerativeAI },
+      { JsonOutputParser },
+      { RunnableSequence },
+    ] = await Promise.all([
+      import("@langchain/core/prompts"),
+      import("@langchain/google-genai"),
+      import("@langchain/core/output_parsers"),
+      import("@langchain/core/runnables"),
+    ]);
+
     const llm = new ChatGoogleGenerativeAI({
       model: "gemini-1.5-pro",
       temperature: 0,
