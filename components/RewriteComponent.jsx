@@ -17,6 +17,8 @@ import {
   Eye,
   X,
   Trash2,
+  ArrowLeft,
+  Download,
 } from "lucide-react";
 import {
   CUSTOM_TEMPLATE_FILE_TYPES,
@@ -24,6 +26,11 @@ import {
   getCustomTemplateFileTypeFromExtension,
 } from "@/lib/customTemplateFileTypes";
 import { removeCustomTemplateFromSelection } from "@/lib/customTemplateSelection";
+import {
+  createGeneratedResume,
+  downloadGeneratedResume,
+  renderGeneratedResumePreview,
+} from "@/lib/generatedResume.mjs";
 
 export default function RewriteComponent() {
   const [file, setFile] = useState(null);
@@ -40,6 +47,10 @@ export default function RewriteComponent() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState("");
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState("");
+  const [generatedResume, setGeneratedResume] = useState(null);
+  const [showResultPreview, setShowResultPreview] = useState(false);
+  const [resultPreviewLoading, setResultPreviewLoading] = useState(false);
+  const [resultPreviewError, setResultPreviewError] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [templateOption, setTemplateOption] = useState("1");
@@ -47,6 +58,7 @@ export default function RewriteComponent() {
   const [inputTab, setInputTab] = useState("file");
   const [resumeText, setResumeText] = useState("");
   const previewContainerRef = useRef(null);
+  const resultPreviewContainerRef = useRef(null);
   const selectedCustomTemplate = customTemplates.find(
     ({ id }) => id === selectedCustomTemplateId
   );
@@ -195,6 +207,44 @@ export default function RewriteComponent() {
     selectedCustomTemplateId,
     selectedCustomTemplateFileType,
   ]);
+
+  useEffect(() => {
+    if (!showResultPreview || !generatedResume) return undefined;
+
+    const container = resultPreviewContainerRef.current;
+    if (!container) return undefined;
+
+    let cancelled = false;
+    container.replaceChildren();
+    setResultPreviewLoading(true);
+    setResultPreviewError("");
+
+    const renderPreview = async () => {
+      try {
+        const { renderAsync } = await import("docx-preview");
+        if (cancelled) return;
+        await renderGeneratedResumePreview(
+          generatedResume.blob,
+          container,
+          renderAsync
+        );
+      } catch (previewError) {
+        if (!cancelled) {
+          setResultPreviewError(
+            previewError.message || "Unable to display the generated resume."
+          );
+        }
+      } finally {
+        if (!cancelled) setResultPreviewLoading(false);
+      }
+    };
+
+    renderPreview();
+    return () => {
+      cancelled = true;
+      container.replaceChildren();
+    };
+  }, [showResultPreview, generatedResume]);
 
   useEffect(() => {
     if (!previewOpen) return undefined;
@@ -415,23 +465,10 @@ export default function RewriteComponent() {
         throw new Error("Failed to process your resume.");
       }
 
-      const result = await response.json();
-
-      const base64Doc = result.file;
-      const fileName = result.fileName;
-
-      const blob = base64ToBlob(
-        base64Doc,
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-      );
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = fileName;
-      a.click();
-      window.URL.revokeObjectURL(url);
-
-      toast.success("Your rewritten resume has been downloaded!");
+      const generatedResume = createGeneratedResume(await response.json());
+      setGeneratedResume(generatedResume);
+      setShowResultPreview(true);
+      toast.success("Your rewritten resume is ready to preview.");
     } catch (error) {
       console.error("Error:", error);
       setError(
@@ -445,27 +482,84 @@ export default function RewriteComponent() {
     }
   };
 
-  const base64ToBlob = (base64, contentType) => {
-    const byteCharacters = atob(base64);
-    const byteArrays = [];
+  const handleDownloadResume = () => {
+    if (!generatedResume) return;
 
-    for (let offset = 0; offset < byteCharacters.length; offset += 512) {
-      const slice = byteCharacters.slice(offset, offset + 512);
-      const byteNumbers = new Array(slice.length);
-      for (let i = 0; i < slice.length; i++) {
-        byteNumbers[i] = slice.charCodeAt(i);
-      }
-      const byteArray = new Uint8Array(byteNumbers);
-      byteArrays.push(byteArray);
+    try {
+      downloadGeneratedResume(generatedResume);
+      toast.success("Your rewritten resume has been downloaded.");
+    } catch (downloadError) {
+      console.error("Error downloading rewritten resume:", downloadError);
+      toast.error("Unable to download the generated resume. Please try again.");
     }
-
-    return new Blob(byteArrays, { type: contentType });
   };
 
   const handleTabChange = (value) => {
     setInputTab(value);
     setError(null);
   };
+
+  if (showResultPreview && generatedResume) {
+    return (
+      <section className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xl">
+        <header className="flex flex-col gap-4 border-b border-gray-200 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div className="flex items-start gap-3">
+            <CheckCircle
+              aria-hidden="true"
+              className="mt-1 h-6 w-6 shrink-0 text-green-600"
+            />
+            <div>
+              <h2 className="text-xl font-semibold text-gray-900">
+                Resume transformation complete
+              </h2>
+              <p className="mt-1 break-all text-sm text-gray-500">
+                Previewing {generatedResume.fileName}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowResultPreview(false)}
+              className="w-full sm:w-auto"
+            >
+              <ArrowLeft size={16} className="mr-2" />
+              Back to editing
+            </Button>
+            <Button
+              type="button"
+              onClick={handleDownloadResume}
+              className="w-full bg-indigo-600 hover:bg-indigo-700 sm:w-auto"
+            >
+              <Download size={16} className="mr-2" />
+              Download Resume
+            </Button>
+          </div>
+        </header>
+
+        <div className="min-h-0 flex-1 overflow-auto bg-gray-100 p-3 sm:p-6">
+          {resultPreviewLoading && (
+            <p role="status" className="py-8 text-center text-sm text-gray-600">
+              Preparing resume preview...
+            </p>
+          )}
+          {resultPreviewError && (
+            <div
+              role="alert"
+              className="mx-auto max-w-xl rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+            >
+              Unable to preview the generated resume: {resultPreviewError}
+            </div>
+          )}
+          <div
+            ref={resultPreviewContainerRef}
+            className={resultPreviewLoading || resultPreviewError ? "hidden" : ""}
+          />
+        </div>
+      </section>
+    );
+  }
 
   return (
     <div className="flex flex-col items-center justify-center">
@@ -482,6 +576,17 @@ export default function RewriteComponent() {
           <p className="text-gray-500">
             Transform your resume with AI assistance
           </p>
+          {generatedResume && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowResultPreview(true)}
+              className="mt-4"
+            >
+              <Eye size={16} className="mr-2" />
+              Return to generated resume
+            </Button>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-6">
