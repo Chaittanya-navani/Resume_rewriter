@@ -4,7 +4,20 @@ export async function register() {
   const { initializeDefaultCustomTemplate } = await import(
     "./lib/customTemplateStorage.js"
   );
-  const result = await initializeDefaultCustomTemplate();
+  let result;
+  try {
+    result = await initializeDefaultCustomTemplate();
+  } catch (error) {
+    if (!["EACCES", "EPERM", "EROFS"].includes(error?.code)) {
+      throw error;
+    }
+
+    console.error(
+      "Unable to initialize the default custom template because the deployment filesystem is not writable:",
+      error
+    );
+    return;
+  }
 
   if (result.status === "asset-missing") {
     console.warn(

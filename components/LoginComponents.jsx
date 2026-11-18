@@ -21,19 +21,50 @@ export default function Login() {
         body: JSON.stringify({ email, password }),
       });
 
-      if (!response.ok) {
-        setLoading(false);
-        const { error } = await response.json();
-        throw new Error(error);
+      const responseBody = await response.text();
+      let result;
+      try {
+        result = JSON.parse(responseBody);
+      } catch (parseError) {
+        const contentType = response.headers.get("content-type");
+        const requestId = response.headers.get("x-vercel-id");
+        const responseDetails = responseBody
+          .replace(/<[^>]*>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 240);
+
+        console.error("Login API returned a non-JSON response", {
+          status: response.status,
+          contentType,
+          requestId,
+          body: responseBody.slice(0, 1000),
+        });
+
+        throw new Error(
+          `Login API returned HTTP ${response.status} instead of JSON${
+            requestId ? ` (request ${requestId})` : ""
+          }${responseDetails ? `: ${responseDetails}` : ""}`
+        );
       }
 
-      const { token } = await response.json();
-      localStorage.setItem("token", token);
+      if (!response.ok) {
+        throw new Error(result.error || `Login failed with HTTP ${response.status}`);
+      }
+
+      if (typeof result.token !== "string" || !result.token) {
+        console.error("Login API response did not include a valid token", {
+          status: response.status,
+        });
+        throw new Error("Login API returned a successful response without a token");
+      }
+
+      localStorage.setItem("token", result.token);
       setError(null);
       router.push("/resume-rewrite");
-      setLoading(false);
     } catch (error) {
-      setError(error.message);
+      setError(error instanceof Error ? error.message : String(error));
+    } finally {
       setLoading(false);
     }
   };
