@@ -6,6 +6,27 @@ resume rewriting, and ATS analysis. Legacy Next.js API route implementations
 remain under `app/api/`, but the current frontend uses Express for these
 features.
 
+## Backend structure
+
+```text
+backend/
+|-- src/
+|   |-- controllers/                  # HTTP request handlers
+|   |-- middleware/                   # Authentication, uploads, and errors
+|   |-- routes/                       # Express API route registration
+|   |-- services/                     # Resume, ATS, and template logic
+|   |-- utils/                        # Shared backend utilities
+|   |-- app.js                        # Express app and route mounting
+|   '-- server.js                     # Startup, initialization, and listen
+|-- test/                             # Backend automated tests
+|-- Dockerfile                        # Render Docker image
+|-- Dockerfile.dockerignore
+|-- .npmrc
+|-- package.json
+|-- package-lock.json
+'-- README.md
+```
+
 ## Requirements
 
 - Node.js 22.23.2 or newer
@@ -221,8 +242,10 @@ backend environment before enabling login. Do not commit secret values.
 
 ## Render Docker deployment
 
-Create a Render Web Service from this repository and configure it to use the
-existing Dockerfile:
+Use these settings to deploy the current Docker image as a Render Web Service.
+These instructions are for the Docker runtime, not a native Node service.
+
+### 1. Create the Render service
 
 - **Runtime:** Docker.
 - **Root Directory:** leave blank so the repository root is the build context.
@@ -234,11 +257,15 @@ Do not set the Root Directory to `backend` for this Docker service. The
 Dockerfile copies `requirements.txt` and the default template from the
 repository root, as well as files under `backend/`.
 
+### 2. Attach persistent storage
+
 Attach a persistent disk mounted at `/var/data` and set
 `TEMPLATE_STORAGE_DIR=/var/data/custom-templates`. The disk stores uploaded
 templates and their metadata across deploys. Keep the service at one instance:
 filesystem metadata writes use a process-local queue and are not coordinated
 across instances.
+
+### 3. Configure environment variables
 
 Set these backend environment variables in Render:
 
@@ -258,4 +285,13 @@ those do not need to be configured separately. Leave
 
 Configure secret values in Render's environment settings only. Do not commit
 them to the repository or place backend secrets in `NEXT_PUBLIC_*` variables.
-No Render deployment has been performed.
+
+### 4. Deploy and verify
+
+Render builds the image using the repository root as its context and
+`backend/Dockerfile` as the Dockerfile; the local build command above can be
+used to validate that layout. After Render deploys the service, request
+`https://<render-service>/health` and confirm it returns the health-check JSON
+documented above. Then deploy the frontend and verify that its exact origin is
+allowed by `FRONTEND_ORIGINS`. No Render deployment has been performed by
+these instructions.

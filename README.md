@@ -4,18 +4,50 @@ Resume Rewriter is a monorepo with a Next.js frontend at the repository root
 and an Express API in `backend/`. The frontend calls the Express API for
 authentication, custom templates, resume rewriting, and ATS analysis.
 
-## Repository layout
+## Decoupled architecture
 
-- `app/` — Next.js App Router pages and layouts.
-- `app/api/` — legacy Next.js API route implementations retained in the
-  repository; the current frontend uses Express for the migrated API calls.
-- `components/` and `lib/` — frontend UI and shared helpers, including the
-  Express API client.
-- `backend/` — Express routes, controllers, middleware, services, tests, and
-  Dockerfile.
-- `assets/default-template/Resume_Template.docx` — initial custom-template
-  seed used by the backend.
-- `requirements.txt` — Python dependency for PDF-to-DOCX template conversion.
+The Next.js frontend remains at the repository root; it is not in a separate
+`frontend/` directory. The Express API is independently organized under
+`backend/`. This tree shows the main source and deployment files; generated
+files and machine-local secrets are omitted.
+
+```text
+ResumeRewriter/
+|-- app/                              # Next.js App Router frontend
+|   |-- (dashboard)/
+|   |   |-- ats/
+|   |   |-- resume-rewrite/
+|   |   '-- layout.js
+|   '-- api/                          # Legacy Next.js API routes
+|-- components/                       # Shared frontend UI
+|-- lib/
+|   |-- apiClient.mjs                 # Express API client
+|   '-- generatedResume.mjs           # DOCX preview/download helpers
+|-- public/                           # Frontend static assets
+|-- assets/
+|   '-- default-template/
+|       '-- Resume_Template.docx      # Backend's initial template seed
+|-- backend/
+|   |-- src/
+|   |   |-- controllers/
+|   |   |-- middleware/
+|   |   |-- routes/
+|   |   |-- services/
+|   |   |-- utils/
+|   |   |-- app.js
+|   |   '-- server.js
+|   |-- test/
+|   |-- Dockerfile
+|   |-- Dockerfile.dockerignore
+|   |-- package.json
+|   |-- package-lock.json
+|   '-- README.md
+|-- requirements.txt                  # PDF-to-DOCX Python dependency
+|-- .dockerignore
+|-- .env.example                      # Local frontend API URL example
+|-- package.json                      # Frontend dependencies and scripts
+'-- README.md
+```
 
 ## Requirements
 
@@ -101,11 +133,36 @@ npm test
 
 ## Deployment
 
-Deploy the Next.js frontend from the repository root to Vercel and set
-`NEXT_PUBLIC_API_BASE_URL` to the Render backend service URL (the origin, with
-no `/api` suffix). Configure the backend's `FRONTEND_ORIGINS` with the exact
-Vercel frontend origin.
+The frontend and backend are deployed as separate services. Deploy the backend
+first, then configure the frontend with its public service URL.
 
-The backend Docker and Render configuration, persistent storage requirements,
-and deployment command are documented in
-[backend/README.md](./backend/README.md#render-docker-deployment).
+### 1. Deploy the backend to Render
+
+Create a Render Web Service using the Docker runtime. Keep the Root Directory
+blank (repository root), set Dockerfile Path to `backend/Dockerfile`, and leave
+the Render Build and Start commands unset. Attach a persistent disk mounted at
+`/var/data` and configure `TEMPLATE_STORAGE_DIR` as
+`/var/data/custom-templates`.
+
+Configure backend secrets and provider keys in Render's environment settings.
+Set `FRONTEND_ORIGINS` to the exact Vercel frontend origin. See the backend
+[Render deployment checklist](./backend/README.md#render-docker-deployment)
+for the complete settings and environment variable list.
+
+After deployment, verify the service health endpoint at
+`https://<render-service>/health`.
+
+### 2. Deploy the frontend to Vercel
+
+Use the repository root as the Vercel project Root Directory and
+`npm run build` as the build command. Set
+`NEXT_PUBLIC_API_BASE_URL` to the Render service origin, without an `/api`
+suffix. This is a public URL, not a secret.
+
+### 3. Verify the integration
+
+Confirm that the deployed frontend origin exactly matches an entry in
+`FRONTEND_ORIGINS`, then test login/session validation, custom-template
+management, resume rewriting, and ATS analysis. Keep the backend at one
+instance while it uses local filesystem storage. No deployment is performed
+by these instructions.
