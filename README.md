@@ -102,7 +102,7 @@ Install the root Python requirements when local PDF template conversion is
 needed:
 
 ```powershell
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt 
 ```
 
 Set `PDF_TO_DOCX_PYTHON` if the Python executable with `pdf2docx` installed
