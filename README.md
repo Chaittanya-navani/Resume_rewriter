@@ -67,7 +67,7 @@ server during custom-template initialization. On startup, the application
 registers the seed once and makes it the default only when no valid default is
 already configured. If the deployment filesystem is read-only, initialization
 is logged but does not prevent other API routes, such as login, from serving.
-Custom-template storage still requires a writable filesystem.
+Custom-template storage still requires a writable filesystem. 
 
 ### Troubleshooting Installation Issues
 
