@@ -8,7 +8,7 @@ authentication, custom templates, resume rewriting, and ATS analysis.
 
 The frontend and backend are independently deployable. This tree shows the
 main source and deployment files; generated files and machine-local secrets
-are omitted.
+are omitted .
 
 ```text
 ResumeRewriter/
