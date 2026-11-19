@@ -4,6 +4,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { apiRequest } from "@/lib/apiClient.mjs";
 
 const ATSCheckerPage = () => {
   const [file, setFile] = useState(null);
@@ -30,7 +31,7 @@ const ATSCheckerPage = () => {
     event.preventDefault();
     setError(null);
 
-    if (!file || !jd.length > 0) {
+    if (!file || !jd.trim()) {
       setError("Please fill all the fields");
       return;
     }
@@ -40,21 +41,14 @@ const ATSCheckerPage = () => {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("jd", jd);
-    const token = localStorage.getItem("token");
     try {
-      const response = await fetch(`/api/ats`, {
+      const result = await apiRequest("/api/ats", {
         method: "POST",
         body: formData,
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
       });
-
-      if (!response.ok) {
-        throw new Error("Failed to process the file.");
+      if (!result?.data || typeof result.data !== "object") {
+        throw new Error("ATS analysis response is invalid.");
       }
-
-      const result = await response.json();
       setJsonData(result.data);
     } catch (error) {
       console.error("Error:", error);

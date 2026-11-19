@@ -1,0 +1,61 @@
+# Version control and frontend build outputs
+.git
+**/.git
+.next
+**/.next
+.vercel
+**/.vercel
+out
+**/out
+build
+**/build
+dist
+**/dist
+coverage
+**/coverage
+
+# Dependencies
+node_modules
+**/node_modules
+.pnp.*
+
+# Local environment files
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Python environments and caches
+.venv
+**/.venv
+venv
+**/venv
+__pycache__
+**/__pycache__
+*.py[cod]
+**/*.py[cod]
+
+# Logs, temporary files, and runtime template uploads
+logs
+**/logs
+*.log
+**/*.log
+*.tmp
+**/*.tmp
+*.temp
+**/*.temp
+*.swp
+**/*.swp
+storage/custom-templates
+backend/storage/custom-templates
+
+# Editor and operating-system metadata
+.vscode
+**/.vscode
+.idea
+**/.idea
+.DS_Store
+**/.DS_Store
+Thumbs.db
+**/Thumbs.db
+*~

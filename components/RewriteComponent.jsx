@@ -31,6 +31,7 @@ import {
   downloadGeneratedResume,
   renderGeneratedResumePreview,
 } from "@/lib/generatedResume.mjs";
+import { apiRequest } from "@/lib/apiClient.mjs";
 
 export default function RewriteComponent() {
   const [file, setFile] = useState(null);
@@ -94,16 +95,7 @@ export default function RewriteComponent() {
     setLoadingTemplates(true);
     setError(null);
     try {
-      const token = localStorage.getItem("token");
-      const response = await fetch("/api/custom-templates", {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        throw new Error(result.error || "Unable to load saved templates");
-      }
+      const result = await apiRequest("/api/custom-templates");
       if (
         !Array.isArray(result.templates) ||
         !(
@@ -150,25 +142,15 @@ export default function RewriteComponent() {
 
     const renderPreview = async () => {
       try {
-        const token = localStorage.getItem("token");
-        const response = await fetch(
+        const templateBlob = await apiRequest(
           `/api/custom-templates/${encodeURIComponent(
             selectedCustomTemplateId
           )}`,
           {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
+            responseType: "blob",
           }
         );
-        if (!response.ok) {
-          const result = await response.json().catch(() => null);
-          throw new Error(
-            result?.error || "Unable to load the selected template preview"
-          );
-        }
 
-        const templateBlob = await response.blob();
         if (!templateBlob.size) {
           throw new Error("The selected template file is empty");
         }
@@ -304,20 +286,12 @@ export default function RewriteComponent() {
     setDeletingCustomTemplateId(template.id);
     setError(null);
     try {
-      const token = localStorage.getItem("token");
-      const response = await fetch(
+      const result = await apiRequest(
         `/api/custom-templates/${encodeURIComponent(template.id)}`,
         {
           method: "DELETE",
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
         }
       );
-      const result = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(result?.error || "Unable to delete custom template");
-      }
       if (result?.template?.id !== template.id) {
         throw new Error("Custom template deletion response is invalid");
       }
@@ -358,19 +332,10 @@ export default function RewriteComponent() {
     setSettingDefaultTemplateId(template.id);
     setError(null);
     try {
-      const token = localStorage.getItem("token");
-      const response = await fetch("/api/custom-templates/default", {
+      const result = await apiRequest("/api/custom-templates/default", {
         method: "PUT",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ templateId: template.id }),
+        body: { templateId: template.id },
       });
-      const result = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(result?.error || "Unable to set the default template");
-      }
       if (
         result?.defaultTemplateId !== template.id ||
         result?.template?.id !== template.id
@@ -413,18 +378,10 @@ export default function RewriteComponent() {
     formData.append("file", newTemplateFile);
 
     try {
-      const token = localStorage.getItem("token");
-      const response = await fetch("/api/custom-templates", {
+      const result = await apiRequest("/api/custom-templates", {
         method: "POST",
         body: formData,
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
       });
-      const result = await response.json();
-      if (!response.ok) {
-        throw new Error(result.error || "Unable to upload template");
-      }
       if (!result.template?.id) {
         throw new Error("Template upload response is invalid");
       }
@@ -471,7 +428,6 @@ export default function RewriteComponent() {
     }
 
     setLoading(true);
-    const token = localStorage.getItem("token");
     const formData = new FormData();
 
     if (inputTab === "file") {
@@ -489,27 +445,16 @@ export default function RewriteComponent() {
         formData.append("customTemplateId", selectedCustomTemplateId);
       }
 
-      const response = await fetch("/api/new-resume-rewrite", {
+      const responseResult = await apiRequest("/api/new-resume-rewrite", {
         method: "POST",
         body: formData,
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
       });
-
-      if (!response.ok) {
-        const errorResult = await response.json().catch(() => null);
-        throw new Error(
-          errorResult?.error || "Failed to process your resume."
-        );
-      }
-
-      const responseResult = await response.json();
       const generatedResume = {
         ...createGeneratedResume(responseResult),
         fallbackUsed: responseResult.fallbackUsed === true,
         requestedTemplate: responseResult.requestedTemplate || null,
         usedTemplate: responseResult.usedTemplate || null,
+        fallbackReason: responseResult.fallbackReason ?? null,
       };
       setGeneratedResume(generatedResume);
       setShowResultPreview(true);

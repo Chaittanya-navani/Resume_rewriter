@@ -3,6 +3,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "./ui/button";
 import LoadingComponent from "./LoadingComponent";
 import Image from "next/image";
+import { apiRequest } from "@/lib/apiClient.mjs";
 
 export default function Login() {
   const [email, setEmail] = useState("");
@@ -15,47 +16,14 @@ export default function Login() {
     e.preventDefault();
     setLoading(true);
     try {
-      const response = await fetch("/api/login", {
+      const result = await apiRequest("/api/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        auth: false,
+        body: { email, password },
       });
 
-      const responseBody = await response.text();
-      let result;
-      try {
-        result = JSON.parse(responseBody);
-      } catch (parseError) {
-        const contentType = response.headers.get("content-type");
-        const requestId = response.headers.get("x-vercel-id");
-        const responseDetails = responseBody
-          .replace(/<[^>]*>/g, " ")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 240);
-
-        console.error("Login API returned a non-JSON response", {
-          status: response.status,
-          contentType,
-          requestId,
-          body: responseBody.slice(0, 1000),
-        });
-
-        throw new Error(
-          `Login API returned HTTP ${response.status} instead of JSON${
-            requestId ? ` (request ${requestId})` : ""
-          }${responseDetails ? `: ${responseDetails}` : ""}`
-        );
-      }
-
-      if (!response.ok) {
-        throw new Error(result.error || `Login failed with HTTP ${response.status}`);
-      }
-
-      if (typeof result.token !== "string" || !result.token) {
-        console.error("Login API response did not include a valid token", {
-          status: response.status,
-        });
+      if (typeof result?.token !== "string" || !result.token) {
+        console.error("Login API response did not include a valid token");
         throw new Error("Login API returned a successful response without a token");
       }
 

@@ -20,10 +20,12 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import toast from "react-hot-toast";
 import Image from "next/image";
+import { apiRequest, clearAuthSession } from "@/lib/apiClient.mjs";
+import LoadingComponent from "@/components/LoadingComponent";
 
 const navItems = [
   {
@@ -42,22 +44,63 @@ export default function DashboardLayout({ children }) {
   const router = useRouter();
   const pathname = usePathname();
   const [userName, setUserName] = useState("User");
+  const [sessionValidated, setSessionValidated] = useState(false);
+  const sessionValidationRef = useRef(null);
 
   useEffect(() => {
-    const token = localStorage?.getItem("token");
-    if (!token) {
-      router.push("/");
-    } else {
-      const storedName = localStorage?.getItem("userName") || "User";
-      setUserName(storedName);
+    let active = true;
+
+    if (!sessionValidationRef.current) {
+      sessionValidationRef.current = apiRequest("/api/auth/me");
     }
+
+    sessionValidationRef.current
+      .then((result) => {
+        if (!active) return;
+        if (typeof result?.user?.email !== "string" || !result.user.email) {
+          clearAuthSession();
+          router.replace("/");
+          return;
+        }
+
+        const storedName = localStorage.getItem("userName");
+        setUserName(storedName || result.user.email || "User");
+        setSessionValidated(true);
+      })
+      .catch((error) => {
+        if (!active || error?.status === 401) return;
+
+        console.error("Session validation failed:", error);
+        toast.error(
+          error.message || "Unable to validate your session. Check your connection."
+        );
+        router.replace("/");
+      });
+
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   const handleLogout = () => {
-    localStorage.clear();
+    clearAuthSession();
     toast.success("Logged out successfully");
-    router.push("/");
+    router.replace("/");
   };
+
+  if (!sessionValidated) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex h-dvh items-center justify-center bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50"
+      >
+        <div className="rounded-lg bg-indigo-600 px-4 py-3 shadow-sm">
+          <LoadingComponent />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-dvh min-h-0 overflow-hidden bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
