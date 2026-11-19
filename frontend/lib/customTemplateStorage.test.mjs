@@ -14,6 +14,7 @@ process.chdir(testDirectory);
 
 const {
   deleteCustomTemplate,
+  getCustomTemplateStorageDirectory,
   getCustomTemplateCatalog,
   getCustomTemplateTransformationSnapshot,
   initializeDefaultCustomTemplate,
@@ -54,6 +55,17 @@ beforeEach(async () => {
   });
   await fs.mkdir(storageDirectory, { recursive: true });
   await fs.writeFile(metadataFile, "[]\n", "utf8");
+});
+
+test("keeps local storage at the repository root and uses ephemeral Vercel storage", () => {
+  assert.equal(
+    getCustomTemplateStorageDirectory(path.join(testDirectory, "frontend")),
+    path.join(testDirectory, "storage", "custom-templates")
+  );
+  assert.equal(
+    getCustomTemplateStorageDirectory(testDirectory, true),
+    path.join(os.tmpdir(), "resume-rewriter", "custom-templates")
+  );
 });
 
 const createTemplate = async (name, fileType = "docx") =>

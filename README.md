@@ -1,32 +1,41 @@
 # Resume Rewriter
 
-Resume Rewriter is a monorepo with a Next.js frontend at the repository root
-and an Express API in `backend/`. The frontend calls the Express API for
+Resume Rewriter is a monorepo with a Next.js frontend in `frontend/` and an
+Express API in `backend/`. The frontend calls the Express API for
 authentication, custom templates, resume rewriting, and ATS analysis.
 
 ## Decoupled architecture
 
-The Next.js frontend remains at the repository root; it is not in a separate
-`frontend/` directory. The Express API is independently organized under
-`backend/`. This tree shows the main source and deployment files; generated
-files and machine-local secrets are omitted.
+The frontend and backend are independently deployable. This tree shows the
+main source and deployment files; generated files and machine-local secrets
+are omitted.
 
 ```text
 ResumeRewriter/
-|-- app/                              # Next.js App Router frontend
-|   |-- (dashboard)/
-|   |   |-- ats/
-|   |   |-- resume-rewrite/
-|   |   '-- layout.js
-|   '-- api/                          # Legacy Next.js API routes
-|-- components/                       # Shared frontend UI
-|-- lib/
-|   |-- apiClient.mjs                 # Express API client
-|   '-- generatedResume.mjs           # DOCX preview/download helpers
-|-- public/                           # Frontend static assets
+|-- frontend/
+|   |-- app/                          # Next.js App Router and legacy API routes
+|   |-- components/                   # Shared frontend UI
+|   |-- lib/
+|   |   |-- apiClient.mjs             # Express API client
+|   |   '-- generatedResume.mjs       # DOCX preview/download helpers
+|   |-- public/                       # Frontend static assets
+|   |-- templates/                    # Legacy Next.js resume templates
+|   |-- images/
+|   |-- assets/default-template/
+|   |   '-- Resume_Template.docx      # Copy for legacy Next.js routes on Vercel
+|   |-- .env.example
+|   |-- .eslintrc.json
+|   |-- components.json
+|   |-- instrumentation.js
+|   |-- jsconfig.json
+|   |-- next.config.mjs
+|   |-- package.json
+|   |-- package-lock.json
+|   |-- postcss.config.mjs
+|   '-- tailwind.config.js
 |-- assets/
 |   '-- default-template/
-|       '-- Resume_Template.docx      # Backend's initial template seed
+|       '-- Resume_Template.docx      # Backend Docker build's template seed
 |-- backend/
 |   |-- src/
 |   |   |-- controllers/
@@ -44,8 +53,7 @@ ResumeRewriter/
 |   '-- README.md
 |-- requirements.txt                  # PDF-to-DOCX Python dependency
 |-- .dockerignore
-|-- .env.example                      # Local frontend API URL example
-|-- package.json                      # Frontend dependencies and scripts
+|-- .gitignore
 '-- README.md
 ```
 
@@ -56,18 +64,19 @@ ResumeRewriter/
 
 ## Local development
 
-Run the frontend from the repository root:
+Run the frontend from `frontend/`:
 
 ```powershell
+cd frontend
 npm ci
 npm run dev
 ```
 
 The frontend is available at `http://localhost:3000`. In development, the API
-client defaults to `http://localhost:5000`. The root `.env.example` records
-that local URL; Next.js does not load `.env.example` automatically. Set
-`NEXT_PUBLIC_API_BASE_URL` in the frontend environment only when using a
-different backend URL.
+client defaults to `http://localhost:5000`. Copy `frontend/.env.example` to
+`frontend/.env.local` if you need to set `NEXT_PUBLIC_API_BASE_URL` explicitly;
+Next.js does not load `.env.example` automatically. Do not put backend secrets
+in frontend environment files.
 
 In a second terminal, start the backend:
 
@@ -118,11 +127,13 @@ request fields, response formats, validation, and error behavior.
 
 ## Checks
 
-From the repository root:
+From `frontend/`:
 
 ```powershell
+npm ci
 npm run lint
 npm run build
+node --test
 ```
 
 Run the backend test suite from `backend/`:
@@ -154,10 +165,18 @@ After deployment, verify the service health endpoint at
 
 ### 2. Deploy the frontend to Vercel
 
-Use the repository root as the Vercel project Root Directory and
-`npm run build` as the build command. Set
+Set the Vercel project Root Directory to `frontend`. Use `npm run build` as
+the build command (or allow Vercel to detect it). Set
 `NEXT_PUBLIC_API_BASE_URL` to the Render service origin, without an `/api`
 suffix. This is a public URL, not a secret.
+
+The legacy Next.js custom-template API routes remain in the frontend. Their
+storage uses `/tmp` on Vercel, which is ephemeral and not shared across
+instances; it is not suitable for durable custom-template storage. The active
+frontend uses the Express backend's persistent storage instead. The frontend
+contains a copy of the default DOCX seed so legacy routes can include it in
+Vercel's traced API bundles. The original root asset remains unchanged for the
+Render Docker build.
 
 ### 3. Verify the integration
 

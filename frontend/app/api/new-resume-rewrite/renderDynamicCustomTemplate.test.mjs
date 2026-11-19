@@ -1466,7 +1466,7 @@ test("uses a square template instead of the candidate image's circular alpha", a
 
 test("preserves the alpha mask in the stored maroon template fixture", async (t) => {
   const metadataUrl = new URL(
-    "../../../storage/custom-templates/metadata.json",
+    "../../../../storage/custom-templates/metadata.json",
     import.meta.url
   );
   let templateFile;
@@ -1482,7 +1482,7 @@ test("preserves the alpha mask in the stored maroon template fixture", async (t)
       return;
     }
     templateFile = await readFile(
-      new URL(`../../../${templateMetadata.storedPath}`, import.meta.url)
+      new URL(`../../../../${templateMetadata.storedPath}`, import.meta.url)
     );
   } catch (error) {
     if (error.code === "ENOENT") {

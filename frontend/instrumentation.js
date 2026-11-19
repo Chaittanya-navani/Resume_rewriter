@@ -1,6 +1,12 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
 
+  if (process.env.VERCEL) {
+    console.warn(
+      "Legacy Next.js custom-template storage uses ephemeral /tmp storage on Vercel and is not shared across instances."
+    );
+  }
+
   const { initializeDefaultCustomTemplate } = await import(
     "./lib/customTemplateStorage.js"
   );

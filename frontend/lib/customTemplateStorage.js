@@ -6,6 +6,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import PizZip from "pizzip";
 import {
@@ -13,11 +14,24 @@ import {
   getStoredCustomTemplateFileType,
 } from "./customTemplateFileTypes.js";
 
-const STORAGE_DIRECTORY = path.join(
-  process.cwd(),
-  "storage",
-  "custom-templates"
-);
+export const getCustomTemplateStorageDirectory = (
+  workingDirectory = process.cwd(),
+  useEphemeralStorage = Boolean(process.env.VERCEL)
+) => {
+  if (useEphemeralStorage) {
+    return path.join(os.tmpdir(), "resume-rewriter", "custom-templates");
+  }
+
+  const resolvedWorkingDirectory = path.resolve(workingDirectory);
+  const storageRoot =
+    path.basename(resolvedWorkingDirectory).toLowerCase() === "frontend"
+      ? path.dirname(resolvedWorkingDirectory)
+      : resolvedWorkingDirectory;
+
+  return path.join(storageRoot, "storage", "custom-templates");
+};
+
+const STORAGE_DIRECTORY = getCustomTemplateStorageDirectory();
 const STORAGE_RELATIVE_DIRECTORY = path.join("storage", "custom-templates");
 const METADATA_FILE = path.join(STORAGE_DIRECTORY, "metadata.json");
 const METADATA_VERSION = 2;
