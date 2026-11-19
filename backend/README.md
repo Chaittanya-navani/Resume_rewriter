@@ -1,11 +1,10 @@
 # Resume Rewriter Backend
 
-This is the separate Express service. It now provides its own login, JWT
-verification, and protected identity endpoint. The existing Next.js login and
-API routes remain unchanged and continue to coexist with it. Custom template
-management, resume rewriting, and ATS analysis are available on Express. The
-Next.js routes and frontend remain unchanged; their existing ATS and legacy
-rewrite routes continue to coexist until frontend integration.
+This Express service provides the APIs used by the Next.js frontend in the
+repository root for login, session validation, custom-template management,
+resume rewriting, and ATS analysis. Legacy Next.js API route implementations
+remain under `app/api/`, but the current frontend uses Express for these
+features.
 
 ## Requirements
 
@@ -26,8 +25,8 @@ override it. Login requires `EMAIL`, `PASSWORD`, and `JWT_SECRET`. The backend
 initializes its own custom-template catalog at startup, using its configured
 storage path.
 
-Copy `.env.example` to `.env`, replace the placeholders with local test values,
-and start the development server:
+Set the variables listed in the Environment variables section in your shell or
+in a local `backend/.env` file, then start the development server:
 
 ```powershell
 node --env-file=.env --watch src/server.js
@@ -86,7 +85,7 @@ contain only the configured email as the subject and expire after one hour.
 token returns `{ "user": { "email": "..." } }`; missing, invalid, and expired
 tokens return `401` JSON errors.
 
-Run the focused authentication tests with:
+Run the backend test suite with:
 
 ```powershell
 npm test
@@ -213,8 +212,9 @@ in version-2 metadata.
 | `TEMPLATE_STORAGE_DIR` | Template metadata and upload storage; defaults locally as described above | Yes for Render persistence |
 | `FRONTEND_ORIGINS` | Comma-separated exact browser origins | Yes for production CORS |
 | `INITIAL_DEFAULT_TEMPLATE_FILENAME` | Optional seed filename inside `assets/default-template/` | No |
-| `GOOGLE_API_KEY`, `OPENAI_API_KEY` | Credentials for the selected rewrite provider | Required when selected |
-| `PDF_TO_DOCX_PYTHON` | Python executable for PDF custom-template conversion | Required for PDF templates |
+| `GOOGLE_API_KEY` | Gemini provider for ATS and Gemini rewrite features | Required for ATS or Gemini features |
+| `OPENAI_API_KEY` | OpenAI provider for ChatGPT rewrite features | Required when selected |
+| `PDF_TO_DOCX_PYTHON` | Optional Python executable override for PDF custom-template conversion; set by the Dockerfile | No if the default Python executable has the requirements installed |
 
 Render supplies `PORT`; configure `EMAIL`, `PASSWORD`, and `JWT_SECRET` in the
 backend environment before enabling login. Do not commit secret values.
