@@ -51,9 +51,17 @@ const getTableParagraphs = (table) =>
   );
 
 const getCandidateDataField = (section) => {
-  const sectionName = normalizeText(
-    [section.name, ...(section.headings || [])].join(" ")
-  );
+  const sectionHeadings = [section.name, ...(section.headings || [])]
+    .map(normalizeText)
+    .filter(Boolean);
+  const sectionName = sectionHeadings.join(" ");
+  if (
+    sectionHeadings.some((heading) =>
+      /^(?:(?:programming|coding)\s+)?languages?$/.test(heading)
+    )
+  ) {
+    return "programmingLanguages";
+  }
   const headingTypes = [
     ["contact", /contact|personal information/],
     ["summary", /summary|profile|objective/],

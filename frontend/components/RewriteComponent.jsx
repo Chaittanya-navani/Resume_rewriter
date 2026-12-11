@@ -1,8 +1,7 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toast } from "react-toastify";
 import LoadingComponent from "./LoadingComponent";
 import { useDropzone } from "react-dropzone";
@@ -15,62 +14,44 @@ import {
   CheckCircle,
   AlertCircle,
   Eye,
-  X,
-  Trash2,
   ArrowLeft,
   Download,
 } from "lucide-react";
-import {
-  CUSTOM_TEMPLATE_FILE_TYPES,
-  getCustomTemplateFileType,
-  getCustomTemplateFileTypeFromExtension,
-} from "@/lib/customTemplateFileTypes";
-import { removeCustomTemplateFromSelection } from "@/lib/customTemplateSelection";
 import {
   createGeneratedResume,
   downloadGeneratedResume,
   renderGeneratedResumePreview,
 } from "@/lib/generatedResume.mjs";
 import { apiRequest } from "@/lib/apiClient.mjs";
+import { useCustomTemplates } from "@/lib/useCustomTemplates";
+import { useModelPreference } from "@/components/ModelPreferenceProvider";
 
 export default function RewriteComponent() {
   const [file, setFile] = useState(null);
-  const [customTemplates, setCustomTemplates] = useState([]);
+  const {
+    templates: customTemplates,
+    defaultTemplateId,
+    loadingTemplates,
+    templateError,
+    loadTemplates,
+  } = useCustomTemplates();
   const [selectedCustomTemplateId, setSelectedCustomTemplateId] = useState("");
-  const [defaultTemplateId, setDefaultTemplateId] = useState(null);
-  const [loadingTemplates, setLoadingTemplates] = useState(true);
-  const [showTemplateUpload, setShowTemplateUpload] = useState(false);
-  const [newTemplateName, setNewTemplateName] = useState("");
-  const [newTemplateFile, setNewTemplateFile] = useState(null);
-  const [uploadingTemplate, setUploadingTemplate] = useState(false);
-  const [settingDefaultTemplateId, setSettingDefaultTemplateId] = useState("");
-  const [deletingCustomTemplateId, setDeletingCustomTemplateId] = useState("");
-  const deletingCustomTemplateRef = useRef(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState("");
-  const [pdfPreviewUrl, setPdfPreviewUrl] = useState("");
   const [generatedResume, setGeneratedResume] = useState(null);
   const [showResultPreview, setShowResultPreview] = useState(false);
   const [resultPreviewLoading, setResultPreviewLoading] = useState(false);
   const [resultPreviewError, setResultPreviewError] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [templateOption, setTemplateOption] = useState("1");
-  const [modelOption, setModelOption] = useState("gemini");
+  const [templateOption, setTemplateOption] = useState("custom");
+  const { modelPreference: modelOption, preferenceReady } =
+    useModelPreference();
   const [inputTab, setInputTab] = useState("file");
   const [resumeText, setResumeText] = useState("");
-  const previewContainerRef = useRef(null);
   const resultPreviewContainerRef = useRef(null);
-  const selectedCustomTemplate = customTemplates.find(
-    ({ id }) => id === selectedCustomTemplateId
-  );
-  const selectedCustomTemplateFileType =
-    selectedCustomTemplate?.fileType ||
-    getCustomTemplateFileTypeFromExtension(
-      selectedCustomTemplate?.originalFileName
-    );
-
+  const templateSelectionValue =
+    templateOption === "custom"
+      ? `custom:${selectedCustomTemplateId}`
+      : templateOption;
   const onDrop = (acceptedFiles) => {
     if (acceptedFiles.length) {
       setError(null);
@@ -91,111 +72,20 @@ export default function RewriteComponent() {
     maxFiles: 1,
   });
 
-  const loadCustomTemplates = useCallback(async (preferredTemplateId) => {
-    setLoadingTemplates(true);
-    setError(null);
-    try {
-      const result = await apiRequest("/api/custom-templates");
-      if (
-        !Array.isArray(result.templates) ||
-        !(
-          result.defaultTemplateId === null ||
-          typeof result.defaultTemplateId === "string"
-        )
-      ) {
-        throw new Error("Saved templates response is invalid");
-      }
-
-      setCustomTemplates(result.templates);
-      setDefaultTemplateId(result.defaultTemplateId);
-      setSelectedCustomTemplateId((currentTemplateId) => {
-        const templateId = preferredTemplateId || currentTemplateId;
-        return result.templates.some(({ id }) => id === templateId)
-          ? templateId
-          : result.templates[0]?.id || "";
-      });
-      return result.templates;
-    } catch (loadError) {
-      setError(loadError.message || "Unable to load saved templates");
-      return null;
-    } finally {
-      setLoadingTemplates(false);
-    }
-  }, []);
-
   useEffect(() => {
-    loadCustomTemplates();
-  }, [loadCustomTemplates]);
-
-  useEffect(() => {
-    if (!previewOpen || !selectedCustomTemplateId) return undefined;
-
-    const container = previewContainerRef.current;
-    if (!container) return undefined;
-
-    let cancelled = false;
-    let objectUrl = null;
-    container.replaceChildren();
-    setPreviewLoading(true);
-    setPreviewError("");
-    setPdfPreviewUrl("");
-
-    const renderPreview = async () => {
-      try {
-        const templateBlob = await apiRequest(
-          `/api/custom-templates/${encodeURIComponent(
-            selectedCustomTemplateId
-          )}`,
-          {
-            responseType: "blob",
-          }
-        );
-
-        if (!templateBlob.size) {
-          throw new Error("The selected template file is empty");
-        }
-
-        const fileType = selectedCustomTemplateFileType;
-        const fileTypeInfo = CUSTOM_TEMPLATE_FILE_TYPES[fileType];
-        if (!fileTypeInfo || templateBlob.type !== fileTypeInfo.mimeType) {
-          throw new Error("The selected template file type is invalid");
-        }
-        if (cancelled) return;
-
-        if (fileType === "pdf") {
-          objectUrl = URL.createObjectURL(templateBlob);
-          setPdfPreviewUrl(objectUrl);
-          return;
-        }
-
-        const { renderAsync } = await import("docx-preview");
-        if (cancelled) return;
-        await renderAsync(templateBlob, container, undefined, {
-          breakPages: true,
-        });
-      } catch (previewLoadError) {
-        if (!cancelled) {
-          setPreviewError(
-            previewLoadError.message ||
-              "Unable to display the selected template preview"
-          );
-        }
-      } finally {
-        if (!cancelled) setPreviewLoading(false);
-      }
-    };
-
-    renderPreview();
+    let active = true;
+    loadTemplates().then((templates) => {
+      if (!active || !templates?.length) return;
+      setSelectedCustomTemplateId((currentTemplateId) =>
+        templates.some(({ id }) => id === currentTemplateId)
+          ? currentTemplateId
+          : (templates.find(({ isDefault }) => isDefault) || templates[0]).id
+      );
+    });
     return () => {
-      cancelled = true;
-      container.replaceChildren();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      active = false;
     };
-  }, [
-    previewOpen,
-    selectedCustomTemplateId,
-    selectedCustomTemplateFileType,
-  ]);
+  }, [loadTemplates]);
 
   useEffect(() => {
     if (!showResultPreview || !generatedResume) return undefined;
@@ -235,185 +125,21 @@ export default function RewriteComponent() {
     };
   }, [showResultPreview, generatedResume]);
 
-  useEffect(() => {
-    if (!previewOpen) return undefined;
-
-    const handleKeyDown = (event) => {
-      if (event.key === "Escape") setPreviewOpen(false);
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [previewOpen]);
-
-  const handleTemplateFileChange = (event) => {
-    const selectedFile = event.target.files?.[0] || null;
-    event.target.value = "";
-    if (!selectedFile) {
-      setNewTemplateFile(null);
-      return;
-    }
-    if (!getCustomTemplateFileType(selectedFile.name, selectedFile.type)) {
-      setNewTemplateFile(null);
-      setError("Please select a valid DOCX or PDF template file.");
-      return;
-    }
-    if (selectedFile.size > 5 * 1024 * 1024) {
-      setNewTemplateFile(null);
-      setError("Template file must be 5 MB or smaller.");
-      return;
-    }
-
-    setError(null);
-    setNewTemplateFile(selectedFile);
-  };
-
-  const handleDeleteCustomTemplate = async (template) => {
-    if (template.id === defaultTemplateId) {
-      const message =
-        "Set another custom template as the default before deleting this one.";
-      setError(message);
-      toast.error(message);
-      return;
-    }
-    if (deletingCustomTemplateRef.current) return;
-
-    const confirmed = window.confirm(
-      `Are you sure you want to delete the custom template '${template.name}'? This action cannot be undone.`
-    );
-    if (!confirmed) return;
-
-    deletingCustomTemplateRef.current = true;
-    setDeletingCustomTemplateId(template.id);
-    setError(null);
-    try {
-      const result = await apiRequest(
-        `/api/custom-templates/${encodeURIComponent(template.id)}`,
-        {
-          method: "DELETE",
-        }
-      );
-      if (result?.template?.id !== template.id) {
-        throw new Error("Custom template deletion response is invalid");
-      }
-
-      const nextSelection = removeCustomTemplateFromSelection(
-        customTemplates,
-        template.id,
-        selectedCustomTemplateId
-      );
-      setCustomTemplates((currentTemplates) =>
-        removeCustomTemplateFromSelection(
-          currentTemplates,
-          template.id,
-          selectedCustomTemplateId
-        ).templates
-      );
-      if (nextSelection.resetToDefault) {
-        setSelectedCustomTemplateId(nextSelection.selectedTemplateId);
-        setTemplateOption("1");
-        setPreviewOpen(false);
-        setPdfPreviewUrl("");
-      }
-      toast.success(`Custom template '${template.name}' deleted.`);
-    } catch (deleteError) {
-      const message =
-        deleteError.message || "Unable to delete custom template";
-      setError(message);
-      toast.error(message);
-    } finally {
-      deletingCustomTemplateRef.current = false;
-      setDeletingCustomTemplateId("");
-    }
-  };
-
-  const handleSetDefaultTemplate = async (template) => {
-    if (template.id === defaultTemplateId || settingDefaultTemplateId) return;
-
-    setSettingDefaultTemplateId(template.id);
-    setError(null);
-    try {
-      const result = await apiRequest("/api/custom-templates/default", {
-        method: "PUT",
-        body: { templateId: template.id },
-      });
-      if (
-        result?.defaultTemplateId !== template.id ||
-        result?.template?.id !== template.id
-      ) {
-        throw new Error("Default template update response is invalid");
-      }
-
-      setDefaultTemplateId(template.id);
-      setCustomTemplates((currentTemplates) =>
-        currentTemplates.map((currentTemplate) => ({
-          ...currentTemplate,
-          isDefault: currentTemplate.id === template.id,
-        }))
-      );
-      toast.success(`'${template.name}' is now the default template.`);
-    } catch (defaultError) {
-      const message =
-        defaultError.message || "Unable to set the default template";
-      setError(message);
-      toast.error(message);
-    } finally {
-      setSettingDefaultTemplateId("");
-    }
-  };
-
-  const handleUploadTemplate = async () => {
-    if (!newTemplateName.trim()) {
-      setError("Please enter a name for your template.");
-      return;
-    }
-    if (!newTemplateFile) {
-      setError("Please select a DOCX or PDF template file.");
-      return;
-    }
-
-    setUploadingTemplate(true);
-    setError(null);
-    const formData = new FormData();
-    formData.append("name", newTemplateName.trim());
-    formData.append("file", newTemplateFile);
-
-    try {
-      const result = await apiRequest("/api/custom-templates", {
-        method: "POST",
-        body: formData,
-      });
-      if (!result.template?.id) {
-        throw new Error("Template upload response is invalid");
-      }
-
-      const templates = await loadCustomTemplates(result.template.id);
-      setNewTemplateName("");
-      setNewTemplateFile(null);
-      setShowTemplateUpload(false);
-      if (templates) {
-        toast.success("Custom template saved.");
-      }
-    } catch (uploadError) {
-      setError(uploadError.message || "Unable to upload template");
-      toast.error(uploadError.message || "Unable to upload template");
-    } finally {
-      setUploadingTemplate(false);
-    }
-  };
-
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError(null);
 
     if (!defaultTemplateId) {
       setError(
-        "Set a default custom template before transforming a resume. Choose Custom Template to upload and designate one."
+        "Set a default custom template from Resume Templates before transforming a resume."
       );
       return;
     }
 
     if (templateOption === "custom" && !selectedCustomTemplateId) {
-      setError("Please select a saved template or upload a new one.");
+      setError(
+        "Select a saved template. Upload new templates from Resume Templates."
+      );
       return;
     }
 
@@ -681,10 +407,10 @@ export default function RewriteComponent() {
             </TabsContent>
           </Tabs>
 
-          {error && (
+          {(error || templateError) && (
             <div className="flex items-center gap-2 text-red-500 text-sm p-3 bg-red-50 rounded-lg border border-red-200">
               <AlertCircle size={16} />
-              <span>{error}</span>
+              <span>{error || templateError}</span>
             </div>
           )}
 
@@ -693,289 +419,71 @@ export default function RewriteComponent() {
               role="alert"
               className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"
             >
-              No default custom template is configured. Choose Custom Template,
-              then set a saved template as default before transforming a resume.
+              No default custom template is configured. Set one in Resume
+              Templates before transforming a resume.
             </div>
           )}
 
           <div className="space-y-4 mt-2">
             <div>
-              <Label className="block text-gray-700 font-medium mb-2">
-                Choose AI Model
-              </Label>
-              <RadioGroup
-                value={modelOption}
-                onValueChange={setModelOption}
-                className="flex flex-col sm:flex-row gap-4"
+              <Label
+                htmlFor="resume-template"
+                className="mb-2 block font-medium text-gray-700"
               >
-                <div className="flex items-center space-x-2 bg-white border border-gray-200 rounded-lg p-3 transition-colors hover:bg-gray-50 cursor-pointer flex-1">
-                  <RadioGroupItem value="gemini" id="gemini" />
-                  <Label htmlFor="gemini" className="cursor-pointer flex-1">
-                    <div className="font-medium">Google Gemini</div>
-                    <div className="text-xs text-gray-500">
-                      Recommended for best results
-                    </div>
-                  </Label>
-                </div>
-                <div className="flex items-center space-x-2 bg-white border border-gray-200 rounded-lg p-3 transition-colors hover:bg-gray-50 cursor-pointer flex-1">
-                  <RadioGroupItem value="chatgpt" id="chatgpt" />
-                  <Label
-                    htmlFor="chatgpt"
-                    className="cursor-pointer flex-1"
-                  >
-                    <div className="font-medium">ChatGPT</div>
-                    <div className="text-xs text-gray-500">
-                      OpenAI GPT-4o
-                    </div>
-                  </Label>
-                </div>
-              </RadioGroup>
-            </div>
-
-            <div>
-              <Label className="block text-gray-700 font-medium mb-2">
                 Choose Resume Template
               </Label>
-              <RadioGroup
-                value={templateOption}
-                disabled={Boolean(deletingCustomTemplateId)}
-                onValueChange={(value) => {
-                  setTemplateOption(value);
+              <select
+                id="resume-template"
+                value={templateSelectionValue}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value.startsWith("custom:")) {
+                    setTemplateOption("custom");
+                    setSelectedCustomTemplateId(value.slice("custom:".length));
+                  } else {
+                    setTemplateOption(value);
+                  }
                   setError(null);
                 }}
-                className="flex flex-col sm:flex-row gap-4"
+                disabled={loadingTemplates || !customTemplates.length}
+                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-gray-800 shadow-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
               >
-                <div className="flex items-center space-x-2 bg-white border border-gray-200 rounded-lg p-3 transition-colors hover:bg-gray-50 cursor-pointer flex-1">
-                  <RadioGroupItem value="1" id="template-1" />
-                  <Label htmlFor="template-1" className="cursor-pointer flex-1">
-                    <div className="font-medium">Template 1</div>
-                    <div className="text-xs text-gray-500">
-                      Classic professional resume layout
-                    </div>
-                  </Label>
-                </div>
-                <div className="flex items-center space-x-2 bg-white border border-gray-200 rounded-lg p-3 transition-colors hover:bg-gray-50 cursor-pointer flex-1">
-                  <RadioGroupItem value="2" id="template-2" />
-                  <Label htmlFor="template-2" className="cursor-pointer flex-1">
-                    <div className="font-medium">Template 2</div>
-                    <div className="text-xs text-gray-500">
-                      Modern professional resume layout
-                    </div>
-                  </Label>
-                </div>
-                <div className="flex items-center space-x-2 bg-white border border-gray-200 rounded-lg p-3 transition-colors hover:bg-gray-50 cursor-pointer flex-1">
-                  <RadioGroupItem value="custom" id="template-custom" />
-                  <Label
-                    htmlFor="template-custom"
-                    className="cursor-pointer flex-1"
-                  >
-                    <div className="font-medium">Custom Template</div>
-                    <div className="text-xs text-gray-500">
-                      Save and reuse your own DOCX or PDF templates
-                    </div>
-                  </Label>
-                </div>
-              </RadioGroup>
+                {customTemplates.length > 0 ? (
+                  customTemplates.map((template) => (
+                    <option
+                      key={template.id}
+                      value={`custom:${template.id}`}
+                    >
+                      {template.name}
+                      {template.id === defaultTemplateId ? " (Default)" : ""}
+                    </option>
+                  ))
+                ) : (
+                  <option value="custom:" disabled>
+                    {loadingTemplates
+                      ? "Loading saved templates..."
+                      : "No saved custom templates"}
+                  </option>
+                )}
+              </select>
             </div>
 
             {templateOption === "custom" && (
-              <div className="space-y-4 rounded-xl border border-gray-200 bg-gray-50 p-4">
-                <div className="space-y-2">
-                  <Label
-                    htmlFor="saved-custom-template"
-                    className="text-gray-700"
-                  >
-                    Select a saved template
-                  </Label>
-                  <select
-                    id="saved-custom-template"
-                    value={selectedCustomTemplateId}
-                    onChange={(event) =>
-                      setSelectedCustomTemplateId(event.target.value)
-                    }
-                    disabled={
-                      loadingTemplates ||
-                      !customTemplates.length ||
-                      Boolean(deletingCustomTemplateId)
-                    }
-                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-800 disabled:bg-gray-100"
-                  >
-                    <option value="">
-                      {loadingTemplates
-                        ? "Loading saved templates..."
-                        : "Select a template"}
-                    </option>
-                    {customTemplates.map((template) => (
-                      <option key={template.id} value={template.id}>
-                        {template.name}
-                      </option>
-                    ))}
-                  </select>
-                  {!loadingTemplates && !customTemplates.length && (
-                    <p className="text-sm text-gray-500">
-                      No saved templates yet. Upload a DOCX or PDF template to
-                      get started.
-                    </p>
-                  )}
-                  {loadingTemplates && (
-                    <p className="text-sm text-gray-500">
-                      Loading saved templates...
-                    </p>
-                  )}
-                  {customTemplates.length > 0 && (
-                    <ul
-                      aria-label="Manage saved custom templates"
-                      className="max-h-56 space-y-2 overflow-y-auto"
-                    >
-                      {customTemplates.map((template) => {
-                        const isDefault = template.id === defaultTemplateId;
-                        return (
-                          <li
-                            key={template.id}
-                            className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
-                          >
-                            <div className="flex min-w-0 flex-wrap items-center gap-2">
-                              <span className="min-w-0 break-words text-sm text-gray-700">
-                                {template.name}
-                              </span>
-                              {isDefault && (
-                                <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-700">
-                                  Default
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex shrink-0 flex-wrap items-center gap-2">
-                              {!isDefault && (
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  disabled={
-                                    Boolean(settingDefaultTemplateId) ||
-                                    Boolean(deletingCustomTemplateId)
-                                  }
-                                  onClick={() =>
-                                    handleSetDefaultTemplate(template)
-                                  }
-                                  className="text-sm"
-                                >
-                                  {settingDefaultTemplateId === template.id
-                                    ? "Setting..."
-                                    : "Set as Default"}
-                                </Button>
-                              )}
-                              <Button
-                                type="button"
-                                variant="outline"
-                                aria-label={`Delete custom template ${template.name}`}
-                                title={
-                                  isDefault
-                                    ? "Set another template as default before deleting this one"
-                                    : `Delete ${template.name}`
-                                }
-                                disabled={
-                                  Boolean(deletingCustomTemplateId) ||
-                                  Boolean(settingDefaultTemplateId)
-                                }
-                                onClick={() =>
-                                  handleDeleteCustomTemplate(template)
-                                }
-                                className="text-red-600 hover:bg-red-50 hover:text-red-700"
-                              >
-                                {deletingCustomTemplateId === template.id
-                                  ? "Deleting..."
-                                  : <Trash2 size={16} aria-hidden="true" />}
-                              </Button>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-
-                {selectedCustomTemplate && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      setPdfPreviewUrl("");
-                      setPreviewOpen(true);
-                    }}
-                    disabled={loadingTemplates}
-                    className="w-full"
-                  >
-                    <Eye size={16} className="mr-2" />
-                    Preview Template
-                  </Button>
-                )}
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setShowTemplateUpload((show) => !show);
-                    setError(null);
-                  }}
-                  className="w-full"
-                >
-                  {showTemplateUpload
-                    ? "Cancel Upload"
-                    : "Upload New Template"}
-                </Button>
-
-                {showTemplateUpload && (
-                  <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="new-template-name">Template name</Label>
-                      <input
-                        id="new-template-name"
-                        type="text"
-                        value={newTemplateName}
-                        maxLength={120}
-                        onChange={(event) =>
-                          setNewTemplateName(event.target.value)
-                        }
-                        placeholder="e.g. Modern Technical Resume"
-                        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-800"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="new-template-file">
-                        DOCX or PDF file
-                      </Label>
-                      <input
-                        id="new-template-file"
-                        type="file"
-                        accept=".docx,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf"
-                        onChange={handleTemplateFileChange}
-                        className="w-full text-sm text-gray-700"
-                      />
-                      {newTemplateFile && (
-                        <p className="text-sm text-gray-500">
-                          Selected: {newTemplateFile.name}
-                        </p>
-                      )}
-                    </div>
-                    <Button
-                      type="button"
-                      onClick={handleUploadTemplate}
-                      disabled={
-                        uploadingTemplate ||
-                        !newTemplateName.trim() ||
-                        !newTemplateFile
-                      }
-                      className="w-full"
-                    >
-                      {uploadingTemplate ? "Saving Template..." : "Save Template"}
-                    </Button>
-                  </div>
-                )}
-              </div>
+              <p className="text-sm text-gray-500">
+                {customTemplates.find(
+                  ({ id }) => id === selectedCustomTemplateId
+                )?.name || "Select a saved custom template above."}
+              </p>
             )}
 
             <Button
               type="submit"
-              disabled={loading || loadingTemplates || !defaultTemplateId}
+              disabled={
+                loading ||
+                loadingTemplates ||
+                !defaultTemplateId ||
+                !preferenceReady
+              }
               className={`w-full py-6 text-lg font-medium rounded-xl transition duration-300 ${
                 loading
                   ? "bg-indigo-400"
@@ -994,78 +502,6 @@ export default function RewriteComponent() {
         </form>
       </motion.div>
 
-      {previewOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => setPreviewOpen(false)}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="template-preview-title"
-            className="flex max-h-[92vh] w-full max-w-7xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <header className="flex items-center justify-between gap-4 border-b border-gray-200 px-5 py-4">
-              <div className="min-w-0">
-                <h2
-                  id="template-preview-title"
-                  className="truncate text-lg font-semibold text-gray-900"
-                >
-                  {selectedCustomTemplate?.name || "Template Preview"}
-                </h2>
-                <p className="text-sm text-gray-500">
-                  Original{" "}
-                  {selectedCustomTemplateFileType === "pdf" ? "PDF" : "DOCX"}{" "}
-                  template
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setPreviewOpen(false)}
-                aria-label="Close template preview"
-              >
-                <X size={18} />
-                <span className="ml-2">Close</span>
-              </Button>
-            </header>
-            <div className="min-h-0 flex-1 overflow-auto bg-gray-100 p-4">
-              {previewLoading && (
-                <p className="py-8 text-center text-sm text-gray-600">
-                  Loading template preview...
-                </p>
-              )}
-              {previewError && (
-                <div
-                  role="alert"
-                  className="mx-auto max-w-xl rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-                >
-                  {previewError}
-                </div>
-              )}
-              {pdfPreviewUrl && !previewLoading && !previewError && (
-                <iframe
-                  key={pdfPreviewUrl}
-                  src={pdfPreviewUrl}
-                  title={`${selectedCustomTemplate?.name || "Template"} PDF preview`}
-                  className="h-[75vh] w-full border-0 bg-white"
-                />
-              )}
-              <div
-                ref={previewContainerRef}
-                className={
-                  previewLoading ||
-                  previewError ||
-                  (pdfPreviewUrl && !previewLoading)
-                    ? "hidden"
-                    : ""
-                }
-              />
-            </div>
-          </section>
-        </div>
-      )}
     </div>
   );
 }

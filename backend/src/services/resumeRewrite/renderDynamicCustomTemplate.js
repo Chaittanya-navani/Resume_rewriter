@@ -7,6 +7,7 @@ import {
   summarizeCandidateStructure,
   summarizeRendererSection,
 } from "./customTemplateDiagnostics.js";
+import { isProgrammingLanguageCategory } from "./technicalSkills.js";
 
 const WORD_NAMESPACE =
   "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -453,6 +454,7 @@ const SECTION_ORDER = [
   "contactInformation",
   "professionalSummary",
   "technicalSkills",
+  "programmingLanguages",
   "workExperience",
   "projects",
   "education",
@@ -554,7 +556,11 @@ const getCandidateContactFields = (candidate) => ({
   ]),
 });
 
-const getSectionRows = (field, candidate) => {
+const getSectionRows = (
+  field,
+  candidate,
+  hasProgrammingLanguagesSection = false
+) => {
   field = normalizeCandidateField(field);
   switch (field) {
     case "contactInformation": {
@@ -580,8 +586,18 @@ const getSectionRows = (field, candidate) => {
         .map((item) => [item]);
     case "technicalSkills":
       return Object.entries(candidate?.technicalSkills || {})
+        .filter(
+          ([category]) =>
+            !hasProgrammingLanguagesSection ||
+            !isProgrammingLanguageCategory(category)
+        )
         .map(([category, skills]) => [category, formatText(skills)])
         .filter(([, skills]) => skills);
+    case "programmingLanguages":
+      return Object.entries(candidate?.technicalSkills || {})
+        .filter(([category]) => isProgrammingLanguageCategory(category))
+        .map(([, skills]) => [formatText(skills)])
+        .filter(([skills]) => skills);
     case "workExperience":
       return getArray(candidate?.workExperience)
         .map((entry) => [
@@ -883,8 +899,12 @@ const getStructuredParagraphDescriptors = (field, regionNodes) => {
   }));
 };
 
-const hasCandidateData = (candidate, field) =>
-  getSectionRows(field, candidate).length > 0;
+const hasCandidateData = (
+  candidate,
+  field,
+  hasProgrammingLanguagesSection = false
+) =>
+  getSectionRows(field, candidate, hasProgrammingLanguagesSection).length > 0;
 
 const resolveXmlPath = (document, path) => {
   // Mapping paths point into word/document.xml and locate section anchors in the original package.
@@ -3454,6 +3474,11 @@ export const renderDynamicCustomTemplate = async (
     ...mapping,
     sections: Array.isArray(mapping?.sections) ? mapping.sections : [],
   };
+  const hasProgrammingLanguagesSection = mapping.sections.some(
+    (section) =>
+      normalizeCandidateField(section.candidateDataField) ===
+      "programmingLanguages"
+  );
 
   const zip = new PizZip(Buffer.from(await file.arrayBuffer()));
   const documentFile = zip.file("word/document.xml");
@@ -3526,13 +3551,18 @@ export const renderDynamicCustomTemplate = async (
   for (const anchor of anchors) {
     if (anchor.skipped) continue;
     const field = normalizeCandidateField(anchor.section.candidateDataField);
-    if (!field || !hasCandidateData(candidate, field)) continue;
+    if (
+      !field ||
+      !hasCandidateData(candidate, field, hasProgrammingLanguagesSection)
+    ) {
+      continue;
+    }
     if (anchor.bodyIndex >= 0) mappedFields.add(field);
   }
 
   const missingFields = SECTION_ORDER.filter(
     (field) =>
-      hasCandidateData(candidate, field) &&
+      hasCandidateData(candidate, field, hasProgrammingLanguagesSection) &&
       !mappedFields.has(field) &&
       !blockedFields.has(field)
   );
@@ -3675,8 +3705,8 @@ export const renderDynamicCustomTemplate = async (
         .filter((node) => node.localName !== "sectPr");
     }
     const shouldRenderField = field && !renderedFields.has(field);
-    const rows = shouldRenderField && hasCandidateData(candidate, field)
-      ? getSectionRows(field, candidate)
+    const rows = shouldRenderField
+      ? getSectionRows(field, candidate, hasProgrammingLanguagesSection)
       : [];
     if (rows.length) {
       renderedFields.add(field);
@@ -4156,7 +4186,8 @@ export const renderDynamicCustomTemplate = async (
       anchor.destinationKind || destination?.kind;
     const status = anchor.skipped
       ? "skipped"
-      : field && !hasCandidateData(candidate, field)
+      : field &&
+          !hasCandidateData(candidate, field, hasProgrammingLanguagesSection)
         ? "no_candidate_data"
         : mappedFields.has(field)
           ? "resolved"

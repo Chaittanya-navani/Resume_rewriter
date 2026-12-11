@@ -2,14 +2,8 @@
 import Link from "next/link";
 import {
   FileText,
-  ScanSearch,
-  Menu,
-  User,
-  LogOut,
-  Home,
   Settings,
-  MessageSquare,
-  Sparkles,
+  Files,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,6 +20,7 @@ import toast from "react-hot-toast";
 import Image from "next/image";
 import { apiRequest, clearAuthSession } from "@/lib/apiClient.mjs";
 import LoadingComponent from "@/components/LoadingComponent";
+import { ModelPreferenceProvider } from "@/components/ModelPreferenceProvider";
 
 const navItems = [
   {
@@ -34,9 +29,14 @@ const navItems = [
     icon: FileText,
   },
   {
-    name: "ATS",
-    href: "/ats",
-    icon: ScanSearch,
+    name: "Settings",
+    href: "/settings",
+    icon: Settings,
+  },
+  {
+    name: "Resume Templates",
+    href: "/resume-templates",
+    icon: Files,
   },
 ];
 
@@ -160,9 +160,11 @@ export default function DashboardLayout({ children }) {
         </div>
       </div>
 
-      <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4 md:p-6 lg:p-8">
-        {children}
-      </main>
+      <ModelPreferenceProvider>
+        <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4 md:p-6 lg:p-8">
+          {children}
+        </main>
+      </ModelPreferenceProvider>
     </div>
   );
 }

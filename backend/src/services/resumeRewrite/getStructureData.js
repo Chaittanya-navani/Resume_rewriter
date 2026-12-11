@@ -1,6 +1,7 @@
 import { PromptTemplate } from "@langchain/core/prompts";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOpenAI } from "@langchain/openai";
+import { recoverTechnicalSkills } from "./technicalSkills.js";
 
 export const RESUME_PARSING_PROMPT = `
 You are a professional resume parser with expertise in technical recruitment.
@@ -409,10 +410,17 @@ export const getStructureData = async (extractedText, model) => {
           : typeof response?.content
       }`
     );
-    return normalizeCandidateIdentity(
+    const candidate = normalizeCandidateIdentity(
       parseModelResponse(response),
       extractedText
     );
+    return {
+      ...candidate,
+      technicalSkills: recoverTechnicalSkills(
+        candidate.technicalSkills,
+        extractedText
+      ),
+    };
   } catch (error) {
     console.error("LLM Processing Error:", error?.name || "Error");
     throw error;

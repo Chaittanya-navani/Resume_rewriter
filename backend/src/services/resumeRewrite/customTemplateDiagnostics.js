@@ -1,3 +1,5 @@
+import { isProgrammingLanguageCategory } from "./technicalSkills.js";
+
 const CANDIDATE_ARRAY_FIELDS = [
   "professionalSummary",
   "workExperience",
@@ -11,6 +13,7 @@ const CANDIDATE_FIELDS = new Set([
   "contactInformation",
   "professionalSummary",
   "technicalSkills",
+  "programmingLanguages",
   "workExperience",
   "projects",
   "education",
@@ -79,6 +82,23 @@ const getFieldItemIds = (candidate, field) => {
     return categories.map((_, index) => `technicalSkills_category_${index + 1}`);
   }
 
+  if (field === "programmingLanguages") {
+    const categories =
+      candidate?.technicalSkills &&
+      typeof candidate.technicalSkills === "object" &&
+      !Array.isArray(candidate.technicalSkills)
+        ? Object.entries(candidate.technicalSkills)
+            .filter(
+              ([category, skills]) =>
+                isProgrammingLanguageCategory(category) && hasValue(skills)
+            )
+            .map(([category]) => category)
+        : [];
+    return categories.map(
+      (_, index) => `programmingLanguages_category_${index + 1}`
+    );
+  }
+
   if (field === "contactInformation") {
     const keyGroups = [
       ["fullName", "full_name", "candidateFullName", "candidateName", "name"],
@@ -110,6 +130,7 @@ export const summarizeCandidateStructure = (candidate) => {
     "contactInformation",
     "professionalSummary",
     "technicalSkills",
+    "programmingLanguages",
     "workExperience",
     "projects",
     "education",
