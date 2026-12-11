@@ -107,7 +107,7 @@ export default function DashboardLayout({ children }) {
       <div className="hidden h-dvh w-64 shrink-0 overflow-hidden border-r bg-white/80 shadow-sm backdrop-blur-md lg:block">
         <div className="flex h-full min-h-0 flex-col overflow-hidden">
           <div className="flex h-16 shrink-0 items-center px-4 py-6">
-            <Link href="/dashboard" className="flex items-center gap-2">
+            <Link href="/resume-rewrite" className="flex items-center gap-2">
               <div className="relative h-10 w-10">
                 <Image
                   src="/logopng.png"
