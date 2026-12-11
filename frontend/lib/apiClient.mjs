@@ -6,21 +6,6 @@ export class ApiError extends Error {
   }
 }
 
-export function getApiBaseUrl() {
-  const configuredUrl = process.env.NEXT_PUBLIC_API_BASE_URL
-    ?.trim()
-    .replace(/\/+$/, "");
-  const baseUrl =
-    configuredUrl ||
-    (process.env.NODE_ENV === "development" ? "http://localhost:5000" : "");
-
-  if (!baseUrl) {
-    throw new ApiError("NEXT_PUBLIC_API_BASE_URL is not configured.");
-  }
-
-  return baseUrl;
-}
-
 export function clearAuthSession() {
   if (typeof window !== "undefined") {
     window.localStorage?.removeItem("token");
@@ -133,7 +118,7 @@ export async function apiRequest(
 
   let response;
   try {
-    response = await fetch(`${getApiBaseUrl()}${path}`, {
+    response = await fetch(path, {
       ...fetchOptions,
       method,
       headers,

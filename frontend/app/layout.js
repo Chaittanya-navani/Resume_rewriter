@@ -15,16 +15,16 @@ const geistMono = localFont({
 });
 
 export const metadata = {
-  title: "Smart Resume Builder",
-  description: "Generate professional resumes with AI assistance",
+  title: "VLink — Resume Enhancement",
+  description: "Create a polished, ATS-ready resume with VLink.",
 };
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en">
+    <html lang="en" className="bg-background">
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
         {children}
-        <Toaster position="top-right" />
+        <Toaster position="top-right" toastOptions={{ duration: 3500 }} />
       </body>
     </html>
   );

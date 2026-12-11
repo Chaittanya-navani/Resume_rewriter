@@ -72,11 +72,13 @@ npm ci
 npm run dev
 ```
 
-The frontend is available at `http://localhost:3000`. In development, the API
-client defaults to `http://localhost:5000`. Copy `frontend/.env.example` to
-`frontend/.env.local` if you need to set `NEXT_PUBLIC_API_BASE_URL` explicitly;
-Next.js does not load `.env.example` automatically. Do not put backend secrets
-in frontend environment files.
+The frontend is available at `http://localhost:3000`. API requests use
+same-origin `/api/...` paths. During development, Next.js proxies those paths
+to the backend at `http://localhost:5000`. Set the server-only `BACKEND_PORT`
+in `frontend/.env.local` if the backend listens on another port;
+`frontend/.env.example` documents this setting. Next.js does not load
+`.env.example` automatically. Do not put backend secrets in frontend
+environment files.
 
 In a second terminal, start the backend:
 
@@ -149,8 +151,10 @@ npm test
 
 ## Deployment
 
-The frontend and backend are deployed as separate services. Deploy the backend
-first, then configure the frontend with its public service URL.
+The frontend and backend run as separate services behind a same-origin nginx
+reverse proxy. The sample configuration in `nginx.conf.example` expects the
+backend at `127.0.0.1:5000` and Next.js at `127.0.0.1:3000`; change those
+upstreams if the services are hosted elsewhere.
 
 ### 1. Deploy the backend to Render
 
@@ -160,34 +164,31 @@ the Render Build and Start commands unset. Attach a persistent disk mounted at
 `/var/data` and configure `TEMPLATE_STORAGE_DIR` as
 `/var/data/custom-templates`.
 
-Configure `MONGODB_URI`, backend secrets, and provider keys in Render's
-environment settings. Set `FRONTEND_ORIGINS` to the exact Vercel frontend
-origin. See the backend
+Configure `MONGODB_URI`, backend secrets, and provider keys in the backend's
+environment settings. `FRONTEND_ORIGINS` is only needed if browser clients
+access the backend from a different origin; same-origin nginx traffic does not
+need production CORS. See the backend
 [Render deployment checklist](./backend/README.md#render-docker-deployment)
 for the complete settings and environment variable list.
 
-After deployment, verify liveness at `https://<render-service>/health` and
-application readiness, including MongoDB and custom-template storage, at
-`https://<render-service>/health/ready`.
+Verify liveness and readiness at `/health` and `/health/ready` through nginx,
+or directly against the backend service.
 
-### 2. Deploy the frontend to Vercel
+### 2. Run the frontend behind nginx
 
-Set the Vercel project Root Directory to `frontend`. Use `npm run build` as
-the build command (or allow Vercel to detect it). Set
-`NEXT_PUBLIC_API_BASE_URL` to the Render service origin, without an `/api`
-suffix. This is a public URL, not a secret.
+Build and run Next.js from `frontend/` using `npm run build` and `npm start`;
+the nginx example sends page requests to port `3000`. The browser calls the
+same-origin `/api/...` paths, and nginx forwards them to Express while
+preserving `/api`. No public API-base URL is needed.
 
-Legacy Next.js API handlers under `frontend/app/api/` are retired and return
-HTTP 410. Login, session validation, custom-template management, resume
-rewriting, and ATS requests from the active frontend use the Express backend
-configured by `NEXT_PUBLIC_API_BASE_URL`. Template files are stored by the
-Express backend on its configured persistent disk; the Vercel filesystem is
-not used for active template storage.
+For local development, the Next.js rewrite targets `http://localhost:5000` by
+default. Set `BACKEND_PORT` only when the backend uses another development
+port. The backend stores custom-template files on its configured persistent
+disk.
 
 ### 3. Verify the integration
 
-Confirm that the deployed frontend origin exactly matches an entry in
-`FRONTEND_ORIGINS`, then test login/session validation, custom-template
-management, resume rewriting, and ATS analysis. Keep the backend at one
-instance while it uses local filesystem storage. No deployment is performed
-by these instructions.
+Test login/session validation, custom-template management, resume rewriting,
+and ATS analysis through the nginx origin. Keep the backend at one instance
+while it uses local filesystem storage. No deployment is performed by these
+instructions.

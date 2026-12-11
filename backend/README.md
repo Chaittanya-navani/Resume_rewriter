@@ -2,9 +2,9 @@
 
 This Express service provides the APIs used by the Next.js frontend in the
 repository root for login, session validation, custom-template management,
-resume rewriting, and ATS analysis. Legacy Next.js API route implementations
-remain under `app/api/`, but the current frontend uses Express for these
-features.
+resume rewriting, and ATS analysis. The frontend calls same-origin `/api/...`
+paths; nginx forwards them to this service without stripping the `/api`
+prefix. Next.js API route handlers are not used.
 
 ## Backend structure
 
@@ -99,15 +99,17 @@ The liveness endpoint returns:
 For a local CORS preflight check:
 
 ```powershell
-curl.exe -i -X OPTIONS http://localhost:5000/health `
+curl.exe -i -X OPTIONS http://localhost:5000/api/login `
   -H "Origin: http://localhost:3000" `
   -H "Access-Control-Request-Method: POST" `
   -H "Access-Control-Request-Headers: authorization,content-type"
 ```
 
-The development server allows `http://localhost:3000`. Set
-`FRONTEND_ORIGINS` to a comma-separated list of exact frontend origins for
-other environments. Production does not use wildcard CORS.
+The development server allows `http://localhost:3000`. Same-origin requests
+through nginx do not require production CORS. Set `FRONTEND_ORIGINS` to a
+comma-separated list of exact origins only when browser clients must access
+the backend directly from a different origin. Production does not use wildcard
+CORS.
 
 ## Authentication endpoints
 
@@ -293,7 +295,7 @@ MongoDB state and is reflected as `isDefault` in the API catalog.
 | `JWT_SECRET` | HS256 token signing and verification | Yes |
 | `INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_PASSWORD` | Create the first admin only when no administrator exists | Required for first bootstrap |
 | `TEMPLATE_STORAGE_DIR` | Persistent uploaded template files; defaults locally as described above | Yes for Render persistence |
-| `FRONTEND_ORIGINS` | Comma-separated exact browser origins | Yes for production CORS |
+| `FRONTEND_ORIGINS` | Comma-separated exact browser origins for cross-origin access | No for same-origin nginx |
 | `INITIAL_DEFAULT_TEMPLATE_FILENAME` | Optional seed filename inside `assets/default-template/` | No |
 | `GOOGLE_API_KEY` | Gemini provider for ATS and Gemini rewrite features | Required for ATS or Gemini features |
 | `OPENAI_API_KEY` | OpenAI provider for ChatGPT rewrite features | Required when selected |
@@ -337,9 +339,10 @@ Set these backend environment variables in Render:
   administrator. Existing administrator credentials are never reset by
   restarts.
 - `MONGODB_URI` for the MongoDB cluster.
-- `FRONTEND_ORIGINS` to the exact deployed Vercel frontend origin, such as
-  `https://your-project.vercel.app`. Include each allowed origin exactly,
-  comma-separated; do not use a wildcard.
+- `FRONTEND_ORIGINS` only when browser clients access the backend from a
+  different origin. Same-origin production traffic through nginx does not
+  require this setting. If required, use exact comma-separated origins; do not
+  use a wildcard.
 - `TEMPLATE_STORAGE_DIR` to `/var/data/custom-templates`.
 - `GOOGLE_API_KEY` for ATS and Gemini features.
 - `OPENAI_API_KEY` when ChatGPT rewrite features are used.
@@ -351,8 +354,8 @@ those do not need to be configured separately. Leave
 `Resume_Template.docx`; the Dockerfile only copies that default seed asset.
 
 Configure secret values in Render's environment settings only. Do not commit
-secrets or place backend secrets in `NEXT_PUBLIC_*` variables. The retired
-Next.js API handlers do not require frontend authentication secrets.
+secrets or place backend secrets in `NEXT_PUBLIC_*` variables. Authentication
+secrets are used by the backend only.
 
 ### 4. Deploy and verify
 
@@ -360,7 +363,7 @@ Render builds the image using the repository root as its context and
 `backend/Dockerfile` as the Dockerfile; the local build command above can be
 used to validate that layout. After Render deploys the service, request
 `https://<render-service>/health` to verify liveness and
-`https://<render-service>/health/ready` to verify database readiness. Then
-deploy the frontend and verify that its exact origin is allowed by
-`FRONTEND_ORIGINS`. No Render deployment has been performed by these
-instructions.
+`https://<render-service>/health/ready` to verify database readiness. When
+using nginx, route `/health` and `/health/ready` to this backend along with
+`/api/`; see the repository's `nginx.conf.example`. No Render deployment has
+been performed by these instructions.

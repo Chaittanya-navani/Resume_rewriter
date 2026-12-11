@@ -1,6 +1,15 @@
 "use client";
 
-import { Check, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  Check,
+  RotateCcw,
+  Save,
+  Sparkles,
+  WandSparkles,
+} from "lucide-react";
+import toast from "react-hot-toast";
+import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
   RadioGroup,
@@ -12,12 +21,17 @@ const modelOptions = [
   {
     value: "gemini",
     name: "Google Gemini",
-    description: "Recommended for resume rewriting",
+    description:
+      "Fast, capable writing assistance for tailored resume rewrites.",
+    icon: Sparkles,
+    recommended: true,
   },
   {
     value: "chatgpt",
     name: "ChatGPT",
-    description: "OpenAI GPT-4o",
+    description: "A versatile model for clear, polished professional language.",
+    icon: WandSparkles,
+    recommended: false,
   },
 ];
 
@@ -30,102 +44,230 @@ export default function SettingsPage() {
     preferenceSaving,
     retryPreferenceLoad,
   } = useModelPreference();
+  const [draft, setDraft] = useState(modelPreference);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const dirty = preferenceReady && draft !== modelPreference;
+  const isSaving = saving || preferenceSaving;
+
+  useEffect(() => {
+    setDraft(modelPreference);
+  }, [modelPreference]);
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const handleBeforeUnload = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [dirty]);
+
+  const save = async () => {
+    if (!dirty || isSaving) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      const didSave = await setModelPreference(draft);
+      if (didSave) {
+        toast.success("Your AI preference has been saved.");
+      } else {
+        setSaveError("Unable to save your preference. Please try again.");
+      }
+    } catch (error) {
+      setSaveError(error.message || "Unable to save your preference.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const reset = () => {
+    setDraft(modelPreference);
+    setSaveError("");
+    toast("Changes discarded.");
+  };
+
+  const handlePreferenceChange = (value) => {
+    setDraft(value);
+    setSaveError("");
+  };
+
+  const saveFailureMessage = preferenceError || saveError;
 
   return (
-    <section className="mx-auto w-full max-w-4xl space-y-6">
-      <header className="rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm sm:p-8">
-        <div className="flex items-center gap-3">
-          <div className="rounded-xl bg-indigo-50 p-3 text-indigo-600">
-            <Sparkles aria-hidden="true" className="h-6 w-6" />
-          </div>
+    <section
+      className="mx-auto flex w-full max-w-5xl flex-col gap-6 pb-28"
+      data-testid="settings-page"
+    >
+      <header>
+        <h1 className="text-3xl font-semibold tracking-tight text-foreground">
+          Settings
+        </h1>
+      </header>
+
+      <section
+        className="rounded-xl border border-border bg-card p-5 shadow-card sm:p-7"
+        aria-labelledby="model-heading"
+      >
+        <div className="flex items-start gap-3 border-b border-border pb-5">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent text-primary">
+            <Sparkles aria-hidden="true" className="size-5" />
+          </span>
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">Settings</h1>
-            <p className="mt-1 text-sm text-gray-500">
-              Choose the AI model used for resume rewrites.
+            <h2
+              id="model-heading"
+              className="font-semibold text-foreground"
+            >
+              AI writing model
+            </h2>
+            <p className="mt-1 text-sm leading-5 text-muted-foreground">
+              Your selection is used for future resume rewrites.
             </p>
           </div>
         </div>
-      </header>
-
-      <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm sm:p-8">
-        <h2 className="text-lg font-semibold text-gray-900">AI model</h2>
 
         {!preferenceReady ? (
           preferenceError ? (
-            <div className="mt-6">
-              <p role="alert" className="text-sm text-red-600">
+            <div className="py-8 text-center">
+              <p role="alert" className="text-sm text-destructive">
                 {preferenceError}
               </p>
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                className="mt-4"
                 onClick={retryPreferenceLoad}
-                className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-700"
+                data-testid="settings-retry"
               >
-                Retry
-              </button>
+                Try again
+              </Button>
             </div>
           ) : (
-            <p role="status" className="mt-6 text-sm text-gray-500">
-              Loading your saved model preference...
-            </p>
+            <div
+              role="status"
+              aria-label="Loading saved preference"
+              className="flex flex-col gap-3 py-6"
+            >
+              <div className="h-24 animate-pulse rounded-xl bg-muted" />
+              <div className="h-24 animate-pulse rounded-xl bg-muted" />
+              <p className="text-center text-sm text-muted-foreground">
+                Loading your saved preference…
+              </p>
+            </div>
           )
         ) : (
           <RadioGroup
             aria-label="AI model"
-            value={modelPreference}
-            onValueChange={setModelPreference}
-            disabled={preferenceSaving}
-            className="mt-6 grid gap-3 sm:grid-cols-2"
+            value={draft}
+            onValueChange={handlePreferenceChange}
+            disabled={isSaving}
+            className="mt-5 grid gap-3 md:grid-cols-2"
+            data-testid="model-options"
           >
-            {modelOptions.map((option) => {
-              const selected = modelPreference === option.value;
-              return (
-                <Label
-                  key={option.value}
-                  htmlFor={`model-${option.value}`}
-                  className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${
-                    selected
-                      ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500"
-                      : "border-gray-200 hover:border-indigo-200 hover:bg-gray-50"
-                  }`}
-                >
-                  <RadioGroupItem
-                    id={`model-${option.value}`}
-                    value={option.value}
-                    className="mt-1"
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-2 font-semibold text-gray-900">
-                      {option.name}
+            {modelOptions.map(
+              ({ value, name, description, icon: Icon, recommended }) => {
+                const selected = draft === value;
+                return (
+                  <Label
+                    key={value}
+                    htmlFor={`model-${value}`}
+                    data-testid={`model-option-${value}`}
+                    className={`relative flex min-h-36 cursor-pointer items-start gap-4 rounded-xl border p-5 transition duration-150 ${
+                      selected
+                        ? "border-primary bg-accent/60 ring-2 ring-primary/15"
+                        : "border-border hover:border-slate-300 hover:bg-muted/40"
+                    }`}
+                  >
+                    <RadioGroupItem
+                      id={`model-${value}`}
+                      value={value}
+                      className="sr-only"
+                    />
+                    <span
+                      className={`grid size-11 shrink-0 place-items-center rounded-xl ${
+                        selected
+                          ? "bg-primary text-white"
+                          : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      <Icon aria-hidden="true" className="size-5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2 font-semibold text-foreground">
+                        {name}
+                        {recommended && (
+                          <span className="rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-success">
+                            Recommended
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-2 block text-sm leading-5 text-muted-foreground">
+                        {description}
+                      </span>
+                    </span>
+                    <span
+                      className={`grid size-5 shrink-0 place-items-center rounded-full border ${
+                        selected
+                          ? "border-primary bg-primary text-white"
+                          : "border-input"
+                      }`}
+                    >
                       {selected && (
-                        <Check
-                          aria-label="Selected"
-                          className="h-4 w-4 shrink-0 text-indigo-600"
-                        />
+                        <Check aria-hidden="true" className="size-3.5" />
                       )}
                     </span>
-                    <span className="mt-1 block text-sm font-normal text-gray-500">
-                      {option.description}
-                    </span>
-                  </span>
-                </Label>
-              );
-            })}
+                  </Label>
+                );
+              }
+            )}
           </RadioGroup>
         )}
 
-        {preferenceReady && preferenceSaving && (
-          <p role="status" className="mt-4 text-sm text-gray-500">
-            Saving your preference...
+        {preferenceReady && saveFailureMessage && (
+          <p
+            role="alert"
+            className="mt-4 text-sm text-destructive"
+            data-testid="settings-save-error"
+          >
+            {saveFailureMessage}
           </p>
         )}
+      </section>
 
-        {preferenceReady && preferenceError && (
-          <p role="alert" className="mt-4 text-sm text-red-600">
-            {preferenceError}
-          </p>
-        )}
-      </div>
+      {dirty && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-card/95 px-4 py-3 shadow-[0_-8px_24px_-20px_rgb(15_23_42_/_0.35)] backdrop-blur sm:px-8"
+          data-testid="settings-save-bar"
+        >
+          <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
+            <p className="text-sm font-medium text-foreground">
+              You have unsaved changes
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={reset}
+                disabled={isSaving}
+                data-testid="settings-reset"
+              >
+                <RotateCcw aria-hidden="true" className="mr-2 size-4" />
+                Reset
+              </Button>
+              <Button
+                type="button"
+                onClick={save}
+                disabled={isSaving}
+                data-testid="settings-save"
+              >
+                <Save aria-hidden="true" className="mr-2 size-4" />
+                {isSaving ? "Saving…" : "Save changes"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

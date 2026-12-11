@@ -69,7 +69,7 @@ export function useCustomTemplates() {
       }
 
       setTemplateError("");
-      await deleteCustomTemplateRequest(template.id);
+      const result = await deleteCustomTemplateRequest(template.id);
 
       setTemplates((currentTemplates) =>
         currentTemplates.filter(({ id }) => id !== template.id)

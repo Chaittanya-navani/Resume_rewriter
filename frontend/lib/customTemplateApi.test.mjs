@@ -8,14 +8,10 @@ import {
   uploadCustomTemplate,
 } from "./customTemplateApi.mjs";
 
-const originalApiUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
-const originalNodeEnv = process.env.NODE_ENV;
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
 
 const setupRequest = (responseBody, inspectRequest) => {
-  process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:5000";
-  process.env.NODE_ENV = "test";
   globalThis.window = {
     localStorage: {
       getItem: (key) => (key === "token" ? "test-token" : null),
@@ -39,23 +35,13 @@ afterEach(() => {
   } else {
     globalThis.window = originalWindow;
   }
-  if (originalApiUrl === undefined) {
-    delete process.env.NEXT_PUBLIC_API_BASE_URL;
-  } else {
-    process.env.NEXT_PUBLIC_API_BASE_URL = originalApiUrl;
-  }
-  if (originalNodeEnv === undefined) {
-    delete process.env.NODE_ENV;
-  } else {
-    process.env.NODE_ENV = originalNodeEnv;
-  }
 });
 
 test("lists saved templates and validates the catalog response", async () => {
   setupRequest(
     { templates: [{ id: "template-id", uploadedAt: "2025-01-15T12:00:00Z" }], defaultTemplateId: "template-id" },
     (url, options) => {
-      assert.equal(url, "http://localhost:5000/api/custom-templates");
+      assert.equal(url, "/api/custom-templates");
       assert.equal(options.headers.get("Authorization"), "Bearer test-token");
     }
   );
@@ -69,7 +55,7 @@ test("uploads the existing multipart fields without setting Content-Type", async
     type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   });
   setupRequest({ template: { id: "template-id" } }, (url, options) => {
-    assert.equal(url, "http://localhost:5000/api/custom-templates");
+    assert.equal(url, "/api/custom-templates");
     assert.equal(options.method, "POST");
     assert.equal(options.headers.has("Content-Type"), false);
     assert.equal(options.headers.get("Authorization"), "Bearer test-token");
@@ -87,8 +73,6 @@ test("sets the default and deletes templates using their existing API contracts"
     { template: { id: "template-id" } },
   ];
   let requestIndex = 0;
-  process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:5000";
-  process.env.NODE_ENV = "test";
   globalThis.window = {
     localStorage: { getItem: () => "test-token", removeItem: () => {} },
     location: { pathname: "/resume-templates", replace: () => {} },
@@ -98,8 +82,8 @@ test("sets the default and deletes templates using their existing API contracts"
     assert.equal(
       url,
       requestIndex === 1
-        ? "http://localhost:5000/api/custom-templates/default"
-        : "http://localhost:5000/api/custom-templates/template-id"
+        ? "/api/custom-templates/default"
+        : "/api/custom-templates/template-id"
     );
     assert.equal(options.method, requestIndex === 1 ? "PUT" : "DELETE");
     return new Response(JSON.stringify(body), {
@@ -117,7 +101,7 @@ test("retrieves a saved template as a binary Blob", async () => {
   setupRequest(
     new Response(fileBlob, { headers: { "Content-Type": "application/pdf" } }),
     (url, options) => {
-      assert.equal(url, "http://localhost:5000/api/custom-templates/template-id");
+      assert.equal(url, "/api/custom-templates/template-id");
       assert.equal(options.headers.get("Authorization"), "Bearer test-token");
     }
   );
