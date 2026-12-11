@@ -1,13 +1,19 @@
 import { Router } from "express";
-import {
-  getCurrentUser,
-  login,
-} from "../controllers/authController.js";
-import { requireAuth } from "../middleware/requireAuth.js";
+import { createAuthController } from "../controllers/authController.js";
+import { createRequireAuth } from "../middleware/requireAuth.js";
+import { User } from "../models/User.js";
 
-const router = Router();
+export function createAuthRouter({
+  UserModel = User,
+  requireAuthMiddleware = createRequireAuth({ UserModel }),
+} = {}) {
+  const router = Router();
+  const { getCurrentUser, login } = createAuthController({ UserModel });
 
-router.post("/login", login);
-router.get("/auth/me", requireAuth, getCurrentUser);
+  router.post("/login", login);
+  router.get("/auth/me", requireAuthMiddleware, getCurrentUser);
 
-export default router;
+  return router;
+}
+
+export default createAuthRouter();

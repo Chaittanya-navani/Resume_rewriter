@@ -29,7 +29,9 @@ yarn-error.log*
 .pnpm-debug.log*
 
 # local env files
-.env*.local
+.env
+.env.*
+!.env.example
 # vercel
 .vercel
 
@@ -38,9 +40,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 
-#env files
-.env
-.env.staging
 # Sitemap file
 sitemap.xml
 sitemap-0.xml

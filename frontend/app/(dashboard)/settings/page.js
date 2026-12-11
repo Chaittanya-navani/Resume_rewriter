@@ -27,6 +27,8 @@ export default function SettingsPage() {
     setModelPreference,
     preferenceReady,
     preferenceError,
+    preferenceSaving,
+    retryPreferenceLoad,
   } = useModelPreference();
 
   return (
@@ -49,14 +51,30 @@ export default function SettingsPage() {
         <h2 className="text-lg font-semibold text-gray-900">AI model</h2>
 
         {!preferenceReady ? (
-          <p role="status" className="mt-6 text-sm text-gray-500">
-            Loading your saved model preference...
-          </p>
+          preferenceError ? (
+            <div className="mt-6">
+              <p role="alert" className="text-sm text-red-600">
+                {preferenceError}
+              </p>
+              <button
+                type="button"
+                onClick={retryPreferenceLoad}
+                className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-700"
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <p role="status" className="mt-6 text-sm text-gray-500">
+              Loading your saved model preference...
+            </p>
+          )
         ) : (
           <RadioGroup
             aria-label="AI model"
             value={modelPreference}
             onValueChange={setModelPreference}
+            disabled={preferenceSaving}
             className="mt-6 grid gap-3 sm:grid-cols-2"
           >
             {modelOptions.map((option) => {
@@ -96,7 +114,13 @@ export default function SettingsPage() {
           </RadioGroup>
         )}
 
-        {preferenceError && (
+        {preferenceReady && preferenceSaving && (
+          <p role="status" className="mt-4 text-sm text-gray-500">
+            Saving your preference...
+          </p>
+        )}
+
+        {preferenceReady && preferenceError && (
           <p role="alert" className="mt-4 text-sm text-red-600">
             {preferenceError}
           </p>

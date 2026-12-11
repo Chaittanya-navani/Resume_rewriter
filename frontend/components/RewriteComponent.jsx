@@ -43,8 +43,12 @@ export default function RewriteComponent() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [templateOption, setTemplateOption] = useState("custom");
-  const { modelPreference: modelOption, preferenceReady } =
-    useModelPreference();
+  const {
+    modelPreference: modelOption,
+    preferenceReady,
+    preferenceError,
+    retryPreferenceLoad,
+  } = useModelPreference();
   const [inputTab, setInputTab] = useState("file");
   const [resumeText, setResumeText] = useState("");
   const resultPreviewContainerRef = useRef(null);
@@ -407,10 +411,19 @@ export default function RewriteComponent() {
             </TabsContent>
           </Tabs>
 
-          {(error || templateError) && (
+          {(error || templateError || preferenceError) && (
             <div className="flex items-center gap-2 text-red-500 text-sm p-3 bg-red-50 rounded-lg border border-red-200">
               <AlertCircle size={16} />
-              <span>{error || templateError}</span>
+              <span>{error || templateError || preferenceError}</span>
+              {preferenceError && (
+                <button
+                  type="button"
+                  onClick={retryPreferenceLoad}
+                  className="ml-auto font-semibold underline"
+                >
+                  Retry
+                </button>
+              )}
             </div>
           )}
 

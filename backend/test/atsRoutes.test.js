@@ -1,14 +1,26 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { createApp } from "../src/app.js";
 import { AtsPdfError } from "../src/services/atsPdfService.js";
 import { AtsServiceError } from "../src/services/atsService.js";
+import { createMockUserModel } from "./helpers/mockUserModel.js";
 
 const EMAIL = "ats-test@example.com";
 const PASSWORD = "ats-test-password";
 const SECRET = "ats-test-only-signing-secret";
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
+const passwordHash = await bcrypt.hash(PASSWORD, 4);
+const userModel = createMockUserModel([
+  {
+    _id: "ats-test-user",
+    email: EMAIL,
+    passwordHash,
+    role: "admin",
+    isActive: true,
+  },
+]);
 const VALID_ANALYSIS = {
   name: "Ada Lovelace",
   jobDescriptionMatch: "84%",
@@ -60,8 +72,6 @@ async function postAts(form, token) {
 
 describe("ATS Express API", () => {
   before(async () => {
-    process.env.EMAIL = EMAIL;
-    process.env.PASSWORD = PASSWORD;
     process.env.JWT_SECRET = SECRET;
     serviceCalls = [];
     nextAnalysis = VALID_ANALYSIS;
@@ -74,7 +84,10 @@ describe("ATS Express API", () => {
       },
     };
 
-    server = createApp({ atsService }).listen(0, "127.0.0.1");
+    server = createApp({ atsService, UserModel: userModel }).listen(
+      0,
+      "127.0.0.1"
+    );
     await new Promise((resolve) => server.once("listening", resolve));
     baseUrl = `http://127.0.0.1:${server.address().port}`;
   });
@@ -85,8 +98,6 @@ describe("ATS Express API", () => {
         server.close((error) => (error ? reject(error) : resolve()));
       });
     }
-    delete process.env.EMAIL;
-    delete process.env.PASSWORD;
     delete process.env.JWT_SECRET;
   });
 

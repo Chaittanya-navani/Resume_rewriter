@@ -4,9 +4,19 @@ import PizZip from "pizzip";
 import { createApp } from "../src/app.js";
 import { createResumeRewriteService } from "../src/services/resumeRewriteService.js";
 import { createAccessToken } from "../src/utils/auth.js";
+import { createMockUserModel } from "./helpers/mockUserModel.js";
 
 const EMAIL = "rewrite-test@example.com";
 const SECRET = "rewrite-test-only-signing-secret";
+const userModel = createMockUserModel([
+  {
+    _id: "rewrite-test-user",
+    email: EMAIL,
+    passwordHash: "unused-test-hash",
+    role: "admin",
+    isActive: true,
+  },
+]);
 const DOCX_MIME_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const SELECTED_ID = "11111111-1111-4111-8111-111111111111";
@@ -62,7 +72,6 @@ async function postForm(form, authenticated = true) {
 
 describe("resume rewrite Express API", () => {
   before(async () => {
-    process.env.EMAIL = EMAIL;
     process.env.JWT_SECRET = SECRET;
     calls = { parsedModels: [], rendered: [] };
 
@@ -125,6 +134,7 @@ describe("resume rewrite Express API", () => {
     server = createApp({
       templateStorage: storage,
       resumeRewriteService,
+      UserModel: userModel,
     }).listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -136,7 +146,6 @@ describe("resume rewrite Express API", () => {
         server.close((error) => (error ? reject(error) : resolve()));
       });
     }
-    delete process.env.EMAIL;
     delete process.env.JWT_SECRET;
   });
 

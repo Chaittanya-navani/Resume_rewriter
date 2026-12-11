@@ -7,15 +7,26 @@ import PizZip from "pizzip";
 import { createApp } from "../src/app.js";
 import { createCustomTemplateStorage } from "../src/services/customTemplateStorage.js";
 import { createAccessToken } from "../src/utils/auth.js";
+import { createMockUserModel } from "./helpers/mockUserModel.js";
+import { createMockCustomTemplateModels } from "./helpers/mockCustomTemplateModels.js";
 
 const mockEmail = "templates-test@example.com";
-const mockPassword = "mock-template-password";
 const mockSecret = "mock-only-template-signing-secret";
+const userModel = createMockUserModel([
+  {
+    _id: "template-test-user",
+    email: mockEmail,
+    passwordHash: "unused-test-hash",
+    role: "admin",
+    isActive: true,
+  },
+]);
 const FILE_LIMIT = 5 * 1024 * 1024;
 let rootDirectory;
 let storageDirectory;
 let seedPath;
 let storage;
+let templateModels;
 let server;
 let baseUrl;
 
@@ -57,8 +68,6 @@ async function readJson(response) {
 
 describe("custom template API", () => {
   before(async () => {
-    process.env.EMAIL = mockEmail;
-    process.env.PASSWORD = mockPassword;
     process.env.JWT_SECRET = mockSecret;
 
     rootDirectory = await fs.mkdtemp(
@@ -71,12 +80,18 @@ describe("custom template API", () => {
       "default-template",
       "Resume_Template.docx"
     );
+    templateModels = createMockCustomTemplateModels();
     storage = createCustomTemplateStorage({
       storageDirectory,
       initialTemplatePath: seedPath,
+      TemplateModel: templateModels.TemplateModel,
+      StateModel: templateModels.StateModel,
     });
 
-    server = createApp({ templateStorage: storage }).listen(0, "127.0.0.1");
+    server = createApp({ templateStorage: storage, UserModel: userModel }).listen(
+      0,
+      "127.0.0.1"
+    );
     await new Promise((resolve) => server.once("listening", resolve));
     baseUrl = `http://127.0.0.1:${server.address().port}`;
   });
@@ -85,6 +100,8 @@ describe("custom template API", () => {
     await fs.rm(storageDirectory, { recursive: true, force: true });
     await fs.mkdir(path.dirname(seedPath), { recursive: true });
     await fs.writeFile(seedPath, createDocx());
+    templateModels.TemplateModel.records.clear();
+    templateModels.StateModel.states.clear();
     await storage.initializeDefaultCustomTemplate();
   });
 
@@ -97,8 +114,6 @@ describe("custom template API", () => {
     if (rootDirectory) {
       await fs.rm(rootDirectory, { recursive: true, force: true });
     }
-    delete process.env.EMAIL;
-    delete process.env.PASSWORD;
     delete process.env.JWT_SECRET;
   });
 

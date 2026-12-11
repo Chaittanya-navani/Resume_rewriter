@@ -11,6 +11,7 @@ features.
 ```text
 backend/
 |-- src/
+|   |-- config/                       # Database connection configuration
 |   |-- controllers/                  # HTTP request handlers
 |   |-- middleware/                   # Authentication, uploads, and errors
 |   |-- routes/                       # Express API route registration
@@ -22,6 +23,7 @@ backend/
 |-- Dockerfile                        # Render Docker image
 |-- Dockerfile.dockerignore
 |-- .npmrc
+|-- .env.example
 |-- package.json
 |-- package-lock.json
 '-- README.md
@@ -37,17 +39,22 @@ backend/
 From the repository root:
 
 ```powershell
+Copy-Item backend\.env.example backend\.env
 cd backend
 npm ci
 ```
 
 The server listens on `0.0.0.0` and uses port `5000` by default. Set `PORT` to
-override it. Login requires `EMAIL`, `PASSWORD`, and `JWT_SECRET`. The backend
-initializes its own custom-template catalog at startup, using its configured
-storage path.
+override it. Express login uses MongoDB-backed users and requires `JWT_SECRET`.
+On first startup, when no administrator exists, `INITIAL_ADMIN_EMAIL` and
+`INITIAL_ADMIN_PASSWORD` are required to create the initial administrator.
+The backend initializes its own custom-template catalog at startup, using its
+configured storage path.
 
-Set the variables listed in the Environment variables section in your shell or
-in a local `backend/.env` file, then start the development server:
+Replace the MongoDB URI placeholder in `.env` with your local or Atlas
+connection string, and set the other variables listed in the Environment
+variables section. Never commit the populated `.env` file. Start the
+development server:
 
 ```powershell
 node --env-file=.env --watch src/server.js
@@ -64,7 +71,23 @@ With the service running, request:
 Invoke-RestMethod http://localhost:5000/health
 ```
 
-Expected JSON:
+This is the liveness endpoint and remains available independently of database
+readiness. To check whether the backend can serve database-dependent requests,
+request:
+
+```powershell
+Invoke-WebRequest http://localhost:5000/health/ready
+```
+
+The readiness endpoint returns `200` with
+`{"status":"ready","service":"resume-rewriter-backend"}` when MongoDB is
+connected and custom-template storage is readable and writable, including the
+configured default template file when a default is set. Otherwise it returns
+`503` with
+`{"status":"not_ready","service":"resume-rewriter-backend"}`. It does not expose
+connection details or filesystem paths.
+
+The liveness endpoint returns:
 
 ```json
 {
@@ -97,14 +120,43 @@ other environments. Production does not use wildcard CORS.
 }
 ```
 
-Successful login returns `200` with `{ "token": "..." }`. Missing or malformed
-credentials return `400`; incorrect credentials return `401`; missing backend
-authentication configuration returns a generic `500` JSON error. Tokens
-contain only the configured email as the subject and expire after one hour.
+Successful login returns `200` with `{ "token": "..." }`. The email is
+normalized to lowercase and looked up in MongoDB; passwords are verified
+against bcrypt hashes and inactive accounts are rejected. Missing or malformed
+credentials return `400`; unknown email, incorrect password, and inactive
+accounts return the same generic `401` JSON error. Database failures return a
+sanitized JSON `500`, not an invalid-credentials response. Tokens retain the
+HS256 algorithm, contain only the user's email in the `sub` claim, and expire
+after one hour. Protected requests also verify that the account still exists
+and is active.
+
+The initial administrator is created only when the database contains no admin.
+Its password is bcrypt-hashed before storage; subsequent starts do not replace
+the existing admin password. The bootstrap password must be at least 12
+characters and no more than 72 UTF-8 bytes. Bootstrap configuration is not
+returned by any API.
 
 `GET /api/auth/me` requires an `Authorization: Bearer <token>` header. A valid
-token returns `{ "user": { "email": "..." } }`; missing, invalid, and expired
-tokens return `401` JSON errors.
+token returns `{ "user": { "email": "...", "role": "..." } }`; missing,
+invalid, expired, deleted-user, and inactive-user tokens return `401` JSON
+errors. The password hash is never returned.
+
+## User settings
+
+`GET /api/settings` and `PUT /api/settings` require an
+`Authorization: Bearer <token>` header. The API stores only the signed-in
+user's AI provider preference (`gemini` or `chatgpt`), defaults to Gemini when
+no preference has been saved, and derives ownership from the authenticated
+user rather than a client-supplied ID. For example:
+
+```json
+{
+  "modelPreference": "chatgpt"
+}
+```
+
+Provider credentials, prompts, and global provider configuration remain
+backend environment/service configuration and are not stored in user settings.
 
 Run the backend test suite with:
 
@@ -134,8 +186,9 @@ template and its configured default are loaded together from the backend
 storage snapshot for that request.
 
 The endpoint uses backend JWT authentication. Set `GOOGLE_API_KEY` or
-`OPENAI_API_KEY` for the provider selected by the request. Provider prompts
-and model settings are kept in the backend rewrite service; credentials must
+`OPENAI_API_KEY` for the provider selected by the request. Provider prompts,
+provider-specific model configuration, and credentials remain in the backend;
+the user's provider choice is read from `/api/settings`. Credentials must
 never be exposed through `NEXT_PUBLIC_*` variables. Automated tests inject
 provider dependencies and do not call live AI services.
 
@@ -186,19 +239,26 @@ configuration below when deploying this Docker image.
 
 ## Custom Template Master
 
-The backend stores uploaded templates and `metadata.json` under
-`TEMPLATE_STORAGE_DIR`. Locally, if unset, the directory defaults to
-`backend/storage/custom-templates`, independent of the current working
-directory. This directory is ignored by Git. The existing Next.js storage
-directory is not read, moved, or changed by this migration.
+The backend stores uploaded template files under `TEMPLATE_STORAGE_DIR` and
+stores their metadata in MongoDB. Locally, if unset, the file directory
+defaults to `backend/storage/custom-templates`, independent of the current
+working directory. At startup, the backend imports any existing `metadata.json`
+records into MongoDB using their existing IDs and file references. The import
+is idempotent and does not overwrite existing MongoDB template records or
+delete or rewrite `metadata.json`; the JSON file is retained as a migration
+source, not used for ongoing metadata operations. Template file bytes remain on
+the configured persistent disk. The existing Next.js storage directory is not
+read, moved, or changed by this migration.
 
 On Render, attach a persistent disk to the backend service and set
 `TEMPLATE_STORAGE_DIR` to a directory on its mount path (for example,
 `/var/data/custom-templates`). Render's ordinary filesystem is not persistent;
-do not omit this setting for production template data. The metadata write
-queue is process-local, so run one backend instance for this filesystem
-storage implementation. Multiple instances do not have cross-process locking
-or consistency guarantees.
+do not omit this setting for production template data. A MongoDB state
+document stores the single default-template ID, and a unique index prevents
+duplicate template IDs. Default changes are atomic state updates. The
+metadata-operation queue is process-local and filesystem operations are not
+coordinated across processes, so run one backend instance for this storage
+implementation.
 
 The initial seed remains at
 `assets/default-template/Resume_Template.docx` in the repository. The backend
@@ -221,24 +281,27 @@ All template endpoints require `Authorization: Bearer <token>`:
 DOCX uploads must be valid ZIP archives containing `word/document.xml`. PDF
 uploads must contain a `%PDF-` signature in the first 1 KiB. File extension
 and MIME type must agree. Stored filenames are generated UUIDs; the upload's
-filename is never used as a storage path. Exactly one default ID is recorded
-in version-2 metadata.
+filename is never used as a storage path. The default ID is stored once in
+MongoDB state and is reflected as `isDefault` in the API catalog.
 
 ## Environment variables
 
 | Variable | Purpose | Required |
 | --- | --- | --- |
 | `PORT` | Listening port; defaults to `5000` locally; Render supplies it | No locally |
-| `EMAIL`, `PASSWORD`, `JWT_SECRET` | Backend login and JWT authentication | Yes for login |
-| `TEMPLATE_STORAGE_DIR` | Template metadata and upload storage; defaults locally as described above | Yes for Render persistence |
+| `MONGODB_URI` | MongoDB Atlas or self-managed cluster connection URI | Yes |
+| `JWT_SECRET` | HS256 token signing and verification | Yes |
+| `INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_PASSWORD` | Create the first admin only when no administrator exists | Required for first bootstrap |
+| `TEMPLATE_STORAGE_DIR` | Persistent uploaded template files; defaults locally as described above | Yes for Render persistence |
 | `FRONTEND_ORIGINS` | Comma-separated exact browser origins | Yes for production CORS |
 | `INITIAL_DEFAULT_TEMPLATE_FILENAME` | Optional seed filename inside `assets/default-template/` | No |
 | `GOOGLE_API_KEY` | Gemini provider for ATS and Gemini rewrite features | Required for ATS or Gemini features |
 | `OPENAI_API_KEY` | OpenAI provider for ChatGPT rewrite features | Required when selected |
 | `PDF_TO_DOCX_PYTHON` | Optional Python executable override for PDF custom-template conversion; set by the Dockerfile | No if the default Python executable has the requirements installed |
 
-Render supplies `PORT`; configure `EMAIL`, `PASSWORD`, and `JWT_SECRET` in the
-backend environment before enabling login. Do not commit secret values.
+Render supplies `PORT`; configure `MONGODB_URI`, `JWT_SECRET`, and the
+first-admin bootstrap values in the backend environment. Do not commit secret
+values.
 
 ## Render Docker deployment
 
@@ -269,7 +332,11 @@ across instances.
 
 Set these backend environment variables in Render:
 
-- `EMAIL`, `PASSWORD`, and `JWT_SECRET` for login and token signing.
+- `JWT_SECRET` for token signing and verification.
+- `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` to bootstrap the first
+  administrator. Existing administrator credentials are never reset by
+  restarts.
+- `MONGODB_URI` for the MongoDB cluster.
 - `FRONTEND_ORIGINS` to the exact deployed Vercel frontend origin, such as
   `https://your-project.vercel.app`. Include each allowed origin exactly,
   comma-separated; do not use a wildcard.
@@ -284,14 +351,16 @@ those do not need to be configured separately. Leave
 `Resume_Template.docx`; the Dockerfile only copies that default seed asset.
 
 Configure secret values in Render's environment settings only. Do not commit
-them to the repository or place backend secrets in `NEXT_PUBLIC_*` variables.
+secrets or place backend secrets in `NEXT_PUBLIC_*` variables. The retired
+Next.js API handlers do not require frontend authentication secrets.
 
 ### 4. Deploy and verify
 
 Render builds the image using the repository root as its context and
 `backend/Dockerfile` as the Dockerfile; the local build command above can be
 used to validate that layout. After Render deploys the service, request
-`https://<render-service>/health` and confirm it returns the health-check JSON
-documented above. Then deploy the frontend and verify that its exact origin is
-allowed by `FRONTEND_ORIGINS`. No Render deployment has been performed by
-these instructions.
+`https://<render-service>/health` to verify liveness and
+`https://<render-service>/health/ready` to verify database readiness. Then
+deploy the frontend and verify that its exact origin is allowed by
+`FRONTEND_ORIGINS`. No Render deployment has been performed by these
+instructions.

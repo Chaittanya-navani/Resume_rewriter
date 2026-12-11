@@ -9,22 +9,6 @@ export class AuthConfigurationError extends Error {
   }
 }
 
-export function getAuthConfiguration(environment = process.env) {
-  const { EMAIL, PASSWORD } = environment;
-  const jwtSecret = getJwtSecret(environment);
-
-  if (
-    typeof EMAIL !== "string" ||
-    !EMAIL.trim() ||
-    typeof PASSWORD !== "string" ||
-    !PASSWORD
-  ) {
-    throw new AuthConfigurationError();
-  }
-
-  return { email: EMAIL, password: PASSWORD, jwtSecret };
-}
-
 export function getJwtSecret(environment = process.env) {
   const secret = environment.JWT_SECRET;
   if (typeof secret !== "string" || !secret.trim()) {

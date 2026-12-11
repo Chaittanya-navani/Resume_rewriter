@@ -8,11 +8,12 @@ import { createResumeRewriteService } from "../services/resumeRewriteService.js"
 export function createResumeRewriteRouter({
   templateStorage = customTemplateStorage,
   resumeRewriteService = createResumeRewriteService({ templateStorage }),
+  requireAuthMiddleware = requireAuth,
 } = {}) {
   const router = Router();
   const controller = createResumeRewriteController(resumeRewriteService);
 
-  router.post("/", requireAuth, parseResumeUpload, controller);
+  router.post("/", requireAuthMiddleware, parseResumeUpload, controller);
 
   return router;
 }

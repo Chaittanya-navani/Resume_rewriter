@@ -10,11 +10,22 @@ import {
 } from "react";
 import {
   DEFAULT_MODEL_PREFERENCE,
-  readModelPreference,
-  writeModelPreference,
+  loadModelPreference as loadSavedModelPreference,
+  saveModelPreference as saveModelPreferenceRequest,
 } from "@/lib/modelPreference";
+import { apiRequest } from "@/lib/apiClient.mjs";
 
 const ModelPreferenceContext = createContext(null);
+
+function getPreferenceStorage() {
+  if (typeof window === "undefined") return null;
+
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 export function ModelPreferenceProvider({ children }) {
   const [modelPreference, setModelPreferenceState] = useState(
@@ -22,29 +33,57 @@ export function ModelPreferenceProvider({ children }) {
   );
   const [preferenceReady, setPreferenceReady] = useState(false);
   const [preferenceError, setPreferenceError] = useState("");
+  const [preferenceSaving, setPreferenceSaving] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
-    try {
-      setModelPreferenceState(readModelPreference(window.localStorage));
-    } catch (error) {
-      console.error("Unable to read the saved model preference:", error);
-      setPreferenceError("Unable to read the saved model preference.");
-    } finally {
-      setPreferenceReady(true);
-    }
-  }, []);
+    let active = true;
+    setPreferenceReady(false);
+    setPreferenceError("");
 
-  const setModelPreference = useCallback((value) => {
+    loadSavedModelPreference(apiRequest, getPreferenceStorage())
+      .then((preference) => {
+        if (!active) return;
+        setModelPreferenceState(preference);
+        setPreferenceReady(true);
+      })
+      .catch((error) => {
+        console.error("Unable to load the saved model preference:", error);
+        if (!active) return;
+        setPreferenceError(
+          error.message || "Unable to load your saved model preference."
+        );
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [loadAttempt]);
+
+  const setModelPreference = useCallback(async (value) => {
+    setPreferenceSaving(true);
+    setPreferenceError("");
     try {
-      writeModelPreference(window.localStorage, value);
-      setModelPreferenceState(value);
-      setPreferenceError("");
+      const savedPreference = await saveModelPreferenceRequest(
+        apiRequest,
+        getPreferenceStorage(),
+        value
+      );
+      setModelPreferenceState(savedPreference);
       return true;
     } catch (error) {
       console.error("Unable to save the model preference:", error);
-      setPreferenceError("Unable to save your model preference.");
+      setPreferenceError(
+        error.message || "Unable to save your model preference."
+      );
       return false;
+    } finally {
+      setPreferenceSaving(false);
     }
+  }, []);
+
+  const retryPreferenceLoad = useCallback(() => {
+    setLoadAttempt((attempt) => attempt + 1);
   }, []);
 
   const contextValue = useMemo(
@@ -53,8 +92,17 @@ export function ModelPreferenceProvider({ children }) {
       setModelPreference,
       preferenceReady,
       preferenceError,
+      preferenceSaving,
+      retryPreferenceLoad,
     }),
-    [modelPreference, setModelPreference, preferenceReady, preferenceError]
+    [
+      modelPreference,
+      setModelPreference,
+      preferenceReady,
+      preferenceError,
+      preferenceSaving,
+      retryPreferenceLoad,
+    ]
   );
 
   return (

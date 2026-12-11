@@ -13,7 +13,7 @@ are omitted .
 ```text
 ResumeRewriter/
 |-- frontend/
-|   |-- app/                          # Next.js App Router and legacy API routes
+|   |-- app/                          # Next.js App Router pages
 |   |-- components/                   # Shared frontend UI
 |   |-- lib/
 |   |   |-- apiClient.mjs             # Express API client
@@ -22,7 +22,7 @@ ResumeRewriter/
 |   |-- templates/                    # Legacy Next.js resume templates
 |   |-- images/
 |   |-- assets/default-template/
-|   |   '-- Resume_Template.docx      # Copy for legacy Next.js routes on Vercel
+|   |   '-- Resume_Template.docx      # Retained legacy asset, not used by active APIs
 |   |-- .env.example
 |   |-- .eslintrc.json
 |   |-- components.json
@@ -95,8 +95,12 @@ node --env-file=.env --watch src/server.js
 
 Alternatively, export the variables in your shell and use `npm run dev`. The
 backend listens on `0.0.0.0:5000` by default and exposes a health check at
-`http://localhost:5000/health`. Do not commit `.env` files or put backend
-secrets in `NEXT_PUBLIC_*` variables.
+`http://localhost:5000/health`. Set `MONGODB_URI` in `backend/.env` before
+starting the backend; see `backend/.env.example` for its placeholder format.
+Application readiness is available at `http://localhost:5000/health/ready`. It
+requires MongoDB connectivity and readable/writable custom-template storage
+(including the configured default template file, when a default is configured).
+Do not commit `.env` files or put backend secrets in `NEXT_PUBLIC_*` variables.
 
 Install the root Python requirements when local PDF template conversion is
 needed:
@@ -117,6 +121,7 @@ The active frontend API calls use the Express service:
 | --- | --- |
 | Login | `POST /api/login` |
 | Validate session | `GET /api/auth/me` |
+| AI model preference | `GET/PUT /api/settings` |
 | Custom templates | `GET/POST /api/custom-templates`, `GET/DELETE /api/custom-templates/:templateId`, `PUT /api/custom-templates/default` |
 | Resume rewriting | `POST /api/new-resume-rewrite` |
 | ATS analysis | `POST /api/ats` |
@@ -155,13 +160,15 @@ the Render Build and Start commands unset. Attach a persistent disk mounted at
 `/var/data` and configure `TEMPLATE_STORAGE_DIR` as
 `/var/data/custom-templates`.
 
-Configure backend secrets and provider keys in Render's environment settings.
-Set `FRONTEND_ORIGINS` to the exact Vercel frontend origin. See the backend
+Configure `MONGODB_URI`, backend secrets, and provider keys in Render's
+environment settings. Set `FRONTEND_ORIGINS` to the exact Vercel frontend
+origin. See the backend
 [Render deployment checklist](./backend/README.md#render-docker-deployment)
 for the complete settings and environment variable list.
 
-After deployment, verify the service health endpoint at
-`https://<render-service>/health`.
+After deployment, verify liveness at `https://<render-service>/health` and
+application readiness, including MongoDB and custom-template storage, at
+`https://<render-service>/health/ready`.
 
 ### 2. Deploy the frontend to Vercel
 
@@ -170,13 +177,12 @@ the build command (or allow Vercel to detect it). Set
 `NEXT_PUBLIC_API_BASE_URL` to the Render service origin, without an `/api`
 suffix. This is a public URL, not a secret.
 
-The legacy Next.js custom-template API routes remain in the frontend. Their
-storage uses `/tmp` on Vercel, which is ephemeral and not shared across
-instances; it is not suitable for durable custom-template storage. The active
-frontend uses the Express backend's persistent storage instead. The frontend
-contains a copy of the default DOCX seed so legacy routes can include it in
-Vercel's traced API bundles. The original root asset remains unchanged for the
-Render Docker build.
+Legacy Next.js API handlers under `frontend/app/api/` are retired and return
+HTTP 410. Login, session validation, custom-template management, resume
+rewriting, and ATS requests from the active frontend use the Express backend
+configured by `NEXT_PUBLIC_API_BASE_URL`. Template files are stored by the
+Express backend on its configured persistent disk; the Vercel filesystem is
+not used for active template storage.
 
 ### 3. Verify the integration
 
